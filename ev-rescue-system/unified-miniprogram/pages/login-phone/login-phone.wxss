@@ -18,3 +18,4 @@
 .split { text-align:center; margin: 18rpx 0 10rpx; }
 .split text { color:#7490b5; font-size:22rpx; padding:0 16rpx;}
 .footer-tip { margin-top: 60rpx; color:#5b7597; font-size:22rpx; text-align:center;}
+.footer-tip .link { color:#00d4ff; }

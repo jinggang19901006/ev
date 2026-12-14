@@ -9,6 +9,11 @@ Page({
     cardList: [],            // 可选服务卡（来自 summary.available_cards）
     selectedCardId: 0,       // 选中的卡
     useCoupon: true,
+    // 积分抵扣（服务端 quote 为唯一权威，前端只做开关与展示）
+    pointsQuote: null,
+    usePoints: false,
+    displayFinalAmount: '0.00',
+    pointsDeductAmount: '0.00',
     loading: false,
     paying: false,
     escapeHint: '',
@@ -87,6 +92,17 @@ Page({
         selectedRating: Number(order.user_rating || 0),
         ratingComment: order.user_comment || ''
       });
+      // 积分抵扣试算（仅尾款阶段、普通用户有 quote 时可用）
+      const quote = s.points_quote || null;
+      const quoteUsable = Boolean(quote && quote.enabled && Number(quote.usePoints) > 0 && Number(quote.deductAmount) > 0);
+      // 已支付订单直接回显实际抵扣；未支付订单默认开启抵扣（用户可手动关闭）
+      const alreadyPaid = order.payment_status === 'paid';
+      const usedPoints = Number(s.point_used || (order && order.point_used) || 0);
+      this.setData({
+        pointsQuote: quote,
+        usePoints: quoteUsable || (alreadyPaid && usedPoints > 0)
+      });
+      this._recalcDisplay();
       const hx = (s.order && s.order.escape_flagged) ? 1 : 0;
       const score = s.credit_score;
       if (hx || (score && score < 70)) {
@@ -98,8 +114,51 @@ Page({
     } finally { this.setData({ loading: false }); }
   },
 
-  pickCard(e) { this.setData({ selectedCardId: Number(e.currentTarget.dataset.id) }); },
-  toggleCoupon() { this.setData({ useCoupon: !this.data.useCoupon }); },
+  pickCard(e) {
+    this.setData({ selectedCardId: Number(e.currentTarget.dataset.id) }, () => this._recalcDisplay());
+  },
+  toggleCoupon() {
+    this.setData({ useCoupon: !this.data.useCoupon }, () => this._recalcDisplay());
+  },
+
+  /**
+   * 尾款展示金额重算（仅用于页面预估展示，实际扣款永远以后端 final 接口为准）
+   * 口径：尾款基数 - 服务卡抵扣 - 积分抵扣
+   */
+  _recalcDisplay() {
+    const s = this.data.summary;
+    if (!s) return;
+    const base = Number(s.final_pay_before_card != null ? s.final_pay_before_card : s.final_pay_amount) || 0;
+    let cardDiscount = 0;
+    if (this.data.stage === 'final' && this.data.useCoupon && this.data.selectedCardId) {
+      const card = this.data.cardList.find(c => c.id === this.data.selectedCardId);
+      cardDiscount = card ? Number(card.discount_amount || 0) : 0;
+    }
+    // 已支付订单展示实际发生的积分抵扣；未支付展示试算值
+    const order = s.order || {};
+    let pointsDeduct = 0;
+    if (this.data.stage === 'final') {
+      if (order.payment_status === 'paid') {
+        pointsDeduct = Number(s.point_discount_amount || order.point_discount_amount || 0);
+      } else if (this.data.usePoints && this.data.pointsQuote) {
+        pointsDeduct = Number(this.data.pointsQuote.deductAmount || 0);
+      }
+    }
+    const finalAmount = Math.max(0, Math.round((base - cardDiscount - pointsDeduct) * 100) / 100);
+    this.setData({
+      displayFinalAmount: finalAmount.toFixed(2),
+      pointsDeductAmount: pointsDeduct.toFixed(2)
+    });
+  },
+
+  togglePoints() {
+    const quote = this.data.pointsQuote;
+    if (!this.data.usePoints && (!quote || !quote.enabled || Number(quote.usePoints) <= 0)) {
+      wx.showToast({ title: '当前没有可抵扣的积分', icon: 'none' });
+      return;
+    }
+    this.setData({ usePoints: !this.data.usePoints }, () => this._recalcDisplay());
+  },
 
   // 查看我的订单（order-user 是 tabBar 页，必须 switchTab）
   goOrders() {
@@ -107,6 +166,51 @@ Page({
       url: '/pages/order-user/order-user',
       fail: () => wx.reLaunch({ url: '/pages/home-user/home-user' })
     });
+  },
+
+  // 调起微信收银台（Promise 化）；用户取消或失败会 reject
+  invokeWxPay(params) {
+    return new Promise((resolve, reject) => {
+      wx.requestPayment({
+        timeStamp: params.timeStamp,
+        nonceStr: params.nonceStr,
+        package: params.package,
+        signType: params.signType || 'RSA',
+        paySign: params.paySign,
+        success: resolve,
+        fail: reject
+      });
+    });
+  },
+
+  // 支付前补绑 openid：短信注册的用户从未微信登录，JSAPI 支付必须先拿 openid
+  async ensureOpenid() {
+    const code = await new Promise((resolve) => {
+      wx.login({ success: r => resolve(r.code || ''), fail: () => resolve('') });
+    });
+    if (!code) throw new Error('微信授权失败，请稍后重试');
+    await api.payments.bindOpenid(code);
+  },
+
+  // 统一处理支付接口返回：需要拉起收银台则 requestPayment，成功后主动对账
+  // 返回 true 表示支付链路完成（含免拉起场景），false 表示用户取消/失败
+  async handlePayResult(r) {
+    if (r && r.payment_params && r.need_wx_pay) {
+      try {
+        await this.invokeWxPay(r.payment_params);
+      } catch (e) {
+        const msg = (e && e.errMsg) || '';
+        if (/cancel/i.test(msg)) {
+          wx.showToast({ title: '已取消支付', icon: 'none' });
+        } else {
+          wx.showToast({ title: '支付失败，请稍后重试', icon: 'none' });
+        }
+        return false;
+      }
+      // 主动对账：即使微信回调延迟/丢失，也能凭查询接口把订单置为已支付
+      try { await api.payments.syncOrder(this.data.orderId); } catch (e) {}
+    }
+    return true;
   },
 
   // 押金支付（未付押金不进入派单，防逃单第一道防线）
@@ -120,7 +224,20 @@ Page({
     }
     this.setData({ paying: true });
     try {
-      const r = await api.payments.payDeposit(this.data.orderId, 'mock');
+      let r;
+      try {
+        r = await api.payments.payDeposit(this.data.orderId, 'wechat');
+      } catch (e) {
+        // 账号缺 openid → 补绑后重试一次
+        if (e && e.data && e.data.need_bind_openid) {
+          await this.ensureOpenid();
+          r = await api.payments.payDeposit(this.data.orderId, 'wechat');
+        } else {
+          throw e;
+        }
+      }
+      const paid = await this.handlePayResult(r);
+      if (!paid) return;
       if (r && r.already_paid) {
         wx.showToast({ title: '押金已支付，无需重复支付', icon: 'none' });
       } else {
@@ -130,7 +247,7 @@ Page({
       await this._reload();
       setTimeout(() => wx.navigateBack({ fail: () => {} }), 1200);
     } catch (e) {
-      // 若提示信用不足 跳信用页
+      // 若提示信用不足 跳信用页（其余错误 request 层已 Toast）
       if (e.message && /信用|积分|低于/.test(e.message)) {
         setTimeout(() => wx.navigateTo({ url: '/pages/credit/credit' }), 700);
       }
@@ -148,14 +265,29 @@ Page({
     }
     this.setData({ paying: true });
     try {
+      const useCard = this.data.stage === 'final' && this.data.useCoupon;
+      const usePoints = this.data.stage === 'final' && this.data.usePoints;
       const body = {
-        card_id: this.data.stage === 'final' && this.data.useCoupon ? this.data.selectedCardId || null : null
+        card_id: useCard ? (this.data.selectedCardId || null) : null,
+        use_points: usePoints && this.data.pointsQuote ? Number(this.data.pointsQuote.usePoints) : 0
       };
-      const r = await api.payments.payFinal(this.data.orderId, body);
+      let r;
+      try {
+        r = await api.payments.payFinal(this.data.orderId, body);
+      } catch (e) {
+        if (e && e.data && e.data.need_bind_openid) {
+          await this.ensureOpenid();
+          r = await api.payments.payFinal(this.data.orderId, body);
+        } else {
+          throw e;
+        }
+      }
+      const paid = await this.handlePayResult(r);
+      if (!paid) return;
       if (r && r.already_paid) {
         wx.showToast({ title: '订单已结清，无需重复支付', icon: 'none' });
       } else {
-        wx.showToast({ title: '确认成功，司机收入已结算', icon: 'none' });
+        wx.showToast({ title: r && r.need_wx_pay ? '支付成功，司机收入已结算' : '确认成功，司机收入已结算', icon: 'none' });
       }
       await this._reload();
       setTimeout(() => {

@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const dispatch = require('../utils/order_dispatch');
+const locationPricing = require('../utils/location_pricing');
 const time = require('../utils/time');
 
 const CONFIG_NUMBER_RANGES = {
@@ -18,7 +19,11 @@ const CONFIG_NUMBER_RANGES = {
   dispatch_level_weight: [0, 1],
   dispatch_order_weight: [0, 1],
   dispatch_max_candidates: [1, 50],
-  dispatch_max_distance_km: [1, 300]
+  dispatch_max_distance_km: [1, 300],
+  // 签到积分体系
+  sign_base_points: [0, 10000],
+  points_rate: [1, 100000],
+  points_max_deduct_ratio: [0, 1]
 };
 const CONFIG_ENUMS = {
   sms_mode: ['dev', 'prod'],
@@ -26,7 +31,9 @@ const CONFIG_ENUMS = {
   dispatch_strategy: ['auto_assign', 'recommend_only', 'manual'],
   dispatch_require_deposit: ['0', '1'],
   dispatch_allow_busy: ['0', '1'],
-  tencent_map_driving_policy: ['SHORT_DISTANCE', 'LEAST_TIME']
+  tencent_map_driving_policy: ['SHORT_DISTANCE', 'LEAST_TIME'],
+  points_enabled: ['0', '1'],
+  points_deduct_enabled: ['0', '1']
 };
 const CONFIG_INTEGER_KEYS = new Set([
   'escape_penalty_score',
@@ -35,14 +42,17 @@ const CONFIG_INTEGER_KEYS = new Set([
   'credit_min_to_order',
   'unpaid_pay_timeout_hours',
   'dispatch_max_candidates',
-  'dispatch_max_distance_km'
+  'dispatch_max_distance_km',
+  'sign_base_points',
+  'points_rate'
 ]);
 const CONFIG_MAX_LENGTHS = {
   wx_appid: 128,
   wx_appsecret: 256,
   wx_merchant_id: 64,
   wx_pay_key: 256,
-  tencent_map_key: 128
+  tencent_map_key: 128,
+  sign_tier_rules: 4096
 };
 const SENSITIVE_CONFIG_KEYS = new Set([
   'wx_appsecret',
@@ -62,6 +72,24 @@ module.exports = function(jwt, JWT_SECRET, adminAuthMiddleware, upload) {
     }
     const token = jwt.sign({ id: admin.id, username: admin.username, role: 'admin' }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ code: 0, data: { token, admin: { id: admin.id, name: admin.name, username: admin.username } } });
+  });
+
+  // 管理员修改自身密码
+  router.post('/change-password', adminAuthMiddleware, (req, res) => {
+    const oldPassword = req.body.old_password ?? req.body.oldPassword;
+    const newPassword = req.body.new_password ?? req.body.newPassword;
+    const admin = (db.data.admins || []).find(item => Number(item.id) === Number(req.admin.id));
+
+    if (!admin || admin.password !== oldPassword) {
+      return res.json({ code: 1, message: '原密码错误' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 64) {
+      return res.json({ code: 1, message: '新密码长度需为 8-64 位' });
+    }
+
+    admin.password = newPassword;
+    db.save();
+    res.json({ code: 0, message: '密码修改成功' });
   });
 
   // 数据看板
@@ -214,14 +242,36 @@ module.exports = function(jwt, JWT_SECRET, adminAuthMiddleware, upload) {
     res.json({ code: 0, data: configs });
   });
 
-  // 更新定价
+  // 更新定价（支持局部更新：未传字段沿用现值；新增基础电量/超电量单价）
   router.post('/pricing/:id', adminAuthMiddleware, (req, res) => {
-    const { dayPrice, nightPrice, baseDistanceKm, extraPerKm, isActive } = req.body;
+    const current = db.prepare('SELECT * FROM pricing_config WHERE id = ?').get(req.params.id);
+    if (!current) return res.json({ code: 1, message: '定价配置不存在' });
+    const pick = (v, cur) => (v === undefined || v === null || v === '' ? cur : v);
+    const dayPrice = pick(req.body.dayPrice, current.day_price);
+    const nightPrice = pick(req.body.nightPrice, current.night_price);
+    const baseDistanceKm = pick(req.body.baseDistanceKm, current.base_distance_km);
+    const extraPerKm = pick(req.body.extraPerKm, current.extra_per_km);
+    const baseKwh = pick(req.body.baseKwh, current.base_kwh);
+    const extraKwhPrice = pick(req.body.extraKwhPrice, current.extra_kwh_price);
+    const isActive = req.body.isActive === undefined ? current.is_active : (req.body.isActive ? 1 : 0);
+    const nums = [
+      ['白天价格', dayPrice, 0, 100000], ['夜间价格', nightPrice, 0, 100000],
+      ['基础距离', baseDistanceKm, 0, 10000], ['超距单价', extraPerKm, 0, 10000],
+      ['基础电量', baseKwh, 0, 10000], ['超电量单价', extraKwhPrice, 0, 10000]
+    ];
+    for (const [label, val, min, max] of nums) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < min || n > max) {
+        return res.json({ code: 1, message: `${label}必须是 ${min}-${max} 之间的数字` });
+      }
+    }
     db.prepare(`
       UPDATE pricing_config
-      SET day_price = ?, night_price = ?, base_distance_km = ?, extra_per_km = ?, is_active = ?
+      SET day_price = ?, night_price = ?, base_distance_km = ?, extra_per_km = ?,
+          base_kwh = ?, extra_kwh_price = ?, is_active = ?
       WHERE id = ?
-    `).run(dayPrice, nightPrice, baseDistanceKm, extraPerKm, isActive ? 1 : 0, req.params.id);
+    `).run(Number(dayPrice), Number(nightPrice), Number(baseDistanceKm), Number(extraPerKm),
+      Number(baseKwh), Number(extraKwhPrice), isActive, req.params.id);
     res.json({ code: 0, message: '定价已更新' });
   });
 
@@ -238,13 +288,39 @@ module.exports = function(jwt, JWT_SECRET, adminAuthMiddleware, upload) {
     res.json({ code: 0, data: order });
   });
 
-  // 手动改价
+  // 手动改价（保留超电量费，避免覆盖时丢失）
   router.post('/orders/:id/price', adminAuthMiddleware, (req, res) => {
     const { basePrice, distanceFee, extraFee } = req.body;
-    const total = (basePrice || 0) + (distanceFee || 0) + (extraFee || 0);
-    db.prepare('UPDATE orders SET base_price = ?, distance_fee = ?, extra_fee = ?, total_price = ? WHERE id = ?')
-      .run(basePrice, distanceFee, extraFee, total, req.params.id);
+    const existing = db.prepare('SELECT kwh_fee FROM orders WHERE id = ?').get(req.params.id);
+    const kwhFee = Number(existing && existing.kwh_fee) || 0;
+    const total = Math.round(((basePrice || 0) + (distanceFee || 0) + (extraFee || 0) + kwhFee) * 100) / 100;
+    db.prepare('UPDATE orders SET base_price = ?, distance_fee = ?, extra_fee = ?, total_price = ?, pricing_pending = 0, pricing_pending_reason = ? WHERE id = ?')
+      .run(basePrice, distanceFee, extraFee, total, '', req.params.id);
     res.json({ code: 0, message: '价格已修改' });
+  });
+
+  // 价格待复核订单：按实时驾车距离重算（算路恢复后由调度员手动触发）
+  router.post('/orders/:id/repricing', adminAuthMiddleware, async (req, res) => {
+    try {
+      const order = (db.data.orders || []).find(item => Number(item.id) === Number(req.params.id));
+      if (!order) return res.json({ code: 1, message: '订单不存在' });
+      if (!order.driver_id) return res.json({ code: 1, message: '订单尚未指派司机，无法按司机位置重算' });
+      const driver = (db.data.drivers || []).find(item => Number(item.id) === Number(order.driver_id));
+      if (!driver) return res.json({ code: 1, message: '订单关联的司机不存在' });
+      const result = await locationPricing.applyAssignedDriverPricing(order, driver);
+      if (!result.ok) return res.json({ code: 1, message: result.message || '重算失败' });
+      order.pricing_pending = 0;
+      order.pricing_pending_reason = '';
+      order.pricing_pending_at = null;
+      db.save();
+      res.json({
+        code: 0,
+        message: '已按实时驾车距离重算价格',
+        data: { distance_km: Number(order.distance_km || 0), total_price: Number(order.total_price || 0) }
+      });
+    } catch (error) {
+      res.json({ code: 1, message: (error && error.message) || '重算失败' });
+    }
   });
 
   // 服务卡管理
@@ -343,6 +419,10 @@ module.exports = function(jwt, JWT_SECRET, adminAuthMiddleware, upload) {
     if (activeOrders.count > 0) {
       return res.json({ code: 1, message: '该用户有进行中的订单，无法删除' });
     }
+    // 级联清理签到积分数据，避免 point_accounts/point_records/sign_records 残留孤儿行
+    db.prepare('DELETE FROM point_records WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM sign_records WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM point_accounts WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM users WHERE id = ?').run(userId);
     res.json({ code: 0, message: '用户已删除' });
   });
@@ -458,6 +538,17 @@ module.exports = function(jwt, JWT_SECRET, adminAuthMiddleware, upload) {
     }
     if (CONFIG_MAX_LENGTHS[key] && stringValue.length > CONFIG_MAX_LENGTHS[key]) {
       return res.json({ code: 1, message: `配置内容不能超过 ${CONFIG_MAX_LENGTHS[key]} 个字符` });
+    }
+    if (key === 'sign_tier_rules') {
+      let rules;
+      try {
+        rules = JSON.parse(stringValue);
+      } catch (e) {
+        return res.json({ code: 1, message: '签到规则必须是合法 JSON 数组' });
+      }
+      if (!Array.isArray(rules) || rules.some(r => !Number.isInteger(Number(r.day)) || Number(r.day) <= 0 || !Number.isFinite(Number(r.bonus)) || Number(r.bonus) < 0)) {
+        return res.json({ code: 1, message: '签到规则格式错误：每项需包含正整数 day 与非负数字 bonus' });
+      }
     }
     db.setConfig(key, stringValue, description);
     res.json({ code: 0, message: '配置已更新' });

@@ -15,7 +15,7 @@
     <view class="field">
       <view class="label">短信验证码</view>
       <view class="row">
-        <input class="input code" type="number" maxlength="6" value="{{code}}" data-key="code" bindinput="onInput" placeholder="开发环境固定 1234"/>
+        <input class="input code" type="number" maxlength="6" value="{{code}}" data-key="code" bindinput="onInput" placeholder="请输入6位短信验证码"/>
         <button class="btn sms" size="mini" disabled="{{sending}}" bindtap="onSendSms">
           {{sending ? (counter + 's') : '获取验证码'}}
         </button>
@@ -54,7 +54,7 @@
 
     <view class="agree" bindtap="toggleAgree">
       <view class="box {{agree ? 'on' : ''}}">{{agree ? '✓' : ''}}</view>
-      <view class="txt">我已阅读并同意《用户协议》《隐私政策》以及平台救援/司机相关条款</view>
+      <view class="txt">我已阅读并同意<text class="link" catchtap="openTerms">《用户协议》</text><text class="link" catchtap="openPrivacy">《隐私政策》</text>以及平台救援/司机相关条款</view>
     </view>
 
     <button class="btn primary" loading="{{loading}}" bindtap="onTapRegister">立即注册并登录</button>

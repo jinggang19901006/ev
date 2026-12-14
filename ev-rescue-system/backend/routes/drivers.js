@@ -33,7 +33,10 @@ module.exports = function(jwt, JWT_SECRET, authMiddleware) {
       status_cn: STATUS_CN[s] || s,
       deposit_status_cn: DEPOSIT_CN[d] || d,
       payment_status_cn: PAYMENT_CN[p] || p,
-      status_line: statusLine
+      status_line: statusLine,
+      // 救援类型：司机端可提前看到用户是否在高速，提前准备
+      rescue_type_cn: o.rescue_type === 'highway' ? '高速救援' : '道路救援',
+      is_designated: !!o.designated_driver_id
     };
   }
 
@@ -217,6 +220,13 @@ module.exports = function(jwt, JWT_SECRET, authMiddleware) {
       }
     }
     const feeRemark = req.body.fee_remark || req.body.feeRemark || '';
+    // 实际补电量（度）：仅完单时录入，范围 0-1000，保留 1 位小数
+    const rawKwh = req.body.charging_kwh ?? req.body.chargingKwh;
+    let chargingKwh = null;
+    if (rawKwh !== undefined && rawKwh !== null && rawKwh !== '') {
+      const num = Number(rawKwh);
+      if (Number.isFinite(num)) chargingKwh = Math.max(0, Math.min(1000, Math.round(num * 10) / 10));
+    }
 
     // ===== M2：统一状态机（严格对应 STATUS_CN 字典 4 步：accepted→dispatched→arrived→charging→completed）=====
     // 兼容旧 en_route 别名
@@ -260,6 +270,15 @@ module.exports = function(jwt, JWT_SECRET, authMiddleware) {
       case 'completed':
         updates.charging_end_time = now;
         updates.complete_time = now;
+        // 完单录入实际补电量：超出基础电量部分按订单快照单价加收
+        if (chargingKwh !== null) {
+          const baseKwh = Number(order.base_kwh || 0);
+          const kwhUnitPrice = Number(order.extra_kwh_price || 0);
+          const overKwh = Math.max(0, Math.round((chargingKwh - baseKwh) * 10) / 10);
+          const kwhFee = Math.round(overKwh * kwhUnitPrice * 100) / 100;
+          updates.charging_kwh = chargingKwh;
+          updates.kwh_fee = kwhFee;
+        }
         // 完成后：标记尾款待付（payment_status='unpaid' 本身就是默认，改为明确 pending 亦可，保持不动）
         updates.payment_status = (order.payment_status === 'paid') ? 'paid' : 'unpaid';
         break;
@@ -277,9 +296,21 @@ module.exports = function(jwt, JWT_SECRET, authMiddleware) {
         extraFeeNum = Number(extraFee) || 0;
       }
       updates.extra_fee = extraFeeNum;
+    }
+
+    // 完单时统一重算总价：基础价 + 里程费 + 超电量费 + 额外费用（后两者取本次更新值或订单原值）
+    if (status === 'completed') {
       const basePrice = Number(order.base_price) || 0;
       const distanceFee = Number(order.distance_fee) || 0;
-      updates.total_price = basePrice + distanceFee + extraFeeNum;
+      const extraFeeNum = Number(updates.extra_fee !== undefined ? updates.extra_fee : order.extra_fee) || 0;
+      const kwhFee = Number(updates.kwh_fee !== undefined ? updates.kwh_fee : order.kwh_fee) || 0;
+      const round2 = n => Math.round(n * 100) / 100;
+      updates.total_price = round2(basePrice + distanceFee + extraFeeNum + kwhFee);
+    } else if (extraFee !== undefined) {
+      const basePrice = Number(order.base_price) || 0;
+      const distanceFee = Number(order.distance_fee) || 0;
+      const kwhFee = Number(order.kwh_fee) || 0;
+      updates.total_price = Math.round((basePrice + distanceFee + Number(updates.extra_fee || 0) + kwhFee) * 100) / 100;
     }
 
     const setClauses = Object.keys(updates).map(k => `${k} = ?`).join(', ');

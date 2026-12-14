@@ -222,7 +222,10 @@ Page({
       phone: order.user_phone || order.phone || order.userPhone || '',
       remark: order.remark || order.note || order.pickup_description || '',
       createTime: order.created_at || order.createTime || order.createdAt || '',
-      createTimeText: this.formatTime(order.created_at || order.createTime || order.createdAt)
+      createTimeText: this.formatTime(order.created_at || order.createTime || order.createdAt),
+      // 救援类型：高速救援单需提前按高速作业准备
+      isHighway: order.rescue_type === 'highway',
+      rescueTypeText: order.rescue_type_cn || (order.rescue_type === 'highway' ? '高速救援' : '道路救援')
     };
   },
 

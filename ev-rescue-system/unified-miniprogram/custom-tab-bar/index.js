@@ -29,6 +29,16 @@ Component({
   methods: {
     refresh() {
       const role = (app.globalData && app.globalData.currentRole) === 'driver' ? 'driver' : 'user'
+      // 商城入口受后台 mall_enabled 开关控制；关闭后用户端 Tab 与现状完全一致
+      const mallEnabled = Boolean(app.globalData && app.globalData.mallEnabled)
+      const userList = [
+        { pagePath: '/pages/home-user/home-user', text: '首页', iconType: 'home' },
+        { pagePath: '/pages/order-user/order-user', text: '订单', iconType: 'orders' },
+        { pagePath: '/pages/mine/mine', text: '我的', iconType: 'mine' }
+      ]
+      if (mallEnabled) {
+        userList.splice(1, 0, { pagePath: '/pages/mall/mall-home/mall-home', text: '商城', iconType: 'mall' })
+      }
       const list = role === 'driver'
         ? [
             {
@@ -42,11 +52,7 @@ Component({
               iconType: 'mine'
             }
           ]
-        : [
-            { pagePath: '/pages/home-user/home-user', text: '首页', iconType: 'home' },
-            { pagePath: '/pages/order-user/order-user', text: '订单', iconType: 'orders' },
-            { pagePath: '/pages/mine/mine', text: '我的', iconType: 'mine' }
-          ]
+        : userList
       const selectedColor = role === 'driver' ? '#f59e0b' : '#00d4ff'
 
       // 以当前页面路由计算选中项，无需各页面手动 setData

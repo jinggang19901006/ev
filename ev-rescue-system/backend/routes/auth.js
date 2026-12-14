@@ -74,12 +74,12 @@ module.exports = function (jwt, JWT_SECRET, authMiddleware, uploadMiddleware) {
    * 2. 发送短信验证码（注册/登录/找回密码 场景）
    * POST /api/auth/send-sms  { phone, scene: 'login'|'register'|'bind' }
    */
-  router.post('/send-sms', (req, res) => {
+  router.post('/send-sms', async (req, res) => {
     const raw = req.body || {};
     const { phone } = raw;
     // 兼容别名：前端可能传 scene / sms_type / type，任取一个非空值
     const scene = (raw.scene || raw.sms_type || raw.type || 'login');
-    const r = helpers.sendSmsCaptcha(phone, scene);
+    const r = await helpers.sendSmsCaptcha(phone, scene);
     res.json({ code: r.ok ? 0 : 400, message: r.message, data: r.devCode ? { dev_code: r.devCode } : undefined });
   });
 
@@ -162,6 +162,150 @@ module.exports = function (jwt, JWT_SECRET, authMiddleware, uploadMiddleware) {
       const token = sign({ id: roleId, account_id: account.id, openid: wx.openid, role: useRole });
       res.json({ code: 0, message: 'ok', data: { token, role: useRole, profile, account: { id: account.id, phone: account.phone, nickname: account.nickname, avatar: account.avatar } } });
     } catch (e) { res.status(500).json({ code: 500, message: e.message }); }
+  });
+
+  /**
+   * 4.5 微信手机号一键登录/注册（无需短信验证码）
+   * POST /api/auth/login-by-phone { phoneCode, loginCode?, role, devPhone? }
+   * - phoneCode：小程序 <button open-type="getPhoneNumber"> 回调里的 e.detail.code
+   * - loginCode：wx.login 的 code，可选，用于补绑 openid
+   * - 账号不存在 → 自动注册并开通所选角色；账号存在但缺该角色 → 自动补开
+   * - devPhone 仅 SMS_MODE=dev 时生效，供本地无 AppSecret 联调；生产环境永远拒绝
+   */
+  router.post('/login-by-phone', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const { phoneCode, loginCode, role, devPhone, nickname } = body;
+      if (!['user', 'driver'].includes(role)) return res.json({ code: 400, message: '请选择登录身份' });
+
+      const isDev = process.env.SMS_MODE === 'dev';
+      let phone = '';
+      if (phoneCode) {
+        const r = await helpers.getWxPhoneNumber(phoneCode);
+        if (!r.error) {
+          phone = r.phone;
+        } else if (isDev && /^1[3-9]\d{9}$/.test(devPhone || '')) {
+          phone = devPhone; // 本地联调兜底（未配 AppSecret/授权码无效时）
+        } else if (isDev && devPhone) {
+          return res.json({ code: 400, message: '手机号格式不正确' });
+        } else {
+          return res.json({ code: 400, message: `微信手机号授权失败：${r.error}` });
+        }
+      } else if (isDev && devPhone) {
+        if (!/^1[3-9]\d{9}$/.test(devPhone)) return res.json({ code: 400, message: '手机号格式不正确' });
+        phone = devPhone;
+      } else {
+        return res.json({ code: 400, message: '缺少微信手机号授权' });
+      }
+      if (!/^1[3-9]\d{9}$/.test(phone)) return res.json({ code: 400, message: '手机号格式不正确' });
+
+      // 可选：wx.login 换 openid 并补绑（失败不阻断登录）
+      let openid = null;
+      if (loginCode) {
+        const wx = await helpers.wxCode2Session(loginCode);
+        if (wx && wx.openid) openid = wx.openid;
+      }
+
+      let account = (db.data.unified_accounts || []).find(a => a.phone === phone);
+      const isNewAccount = !account;
+      const safeNickname = typeof nickname === 'string' ? nickname.trim().slice(0, 20) : '';
+      if (!account) {
+        account = {
+          id: db.nextId('unified_accounts'),
+          phone,
+          nickname: safeNickname || (role === 'driver' ? '司机' + phone.slice(-4) : '车主' + phone.slice(-4)),
+          avatar: '',
+          wx_openid: openid || null,
+          password_hash: null,
+          status: 'active',
+          user_id: null,
+          driver_id: null,
+          last_login_role: role,
+          last_login_at: db.now(),
+          created_at: db.now()
+        };
+        (db.data.unified_accounts = db.data.unified_accounts || []).push(account);
+      } else if (openid && !account.wx_openid) {
+        account.wx_openid = openid;
+      }
+      // 老账号昵称为空时，用本次授权昵称补齐，但不覆盖已有昵称
+      if (safeNickname && !account.nickname) account.nickname = safeNickname;
+
+      let roleCreated = false;
+      let profile;
+      if (role === 'user') {
+        if (account.user_id) {
+          profile = (db.data.users || []).find(u => u.id === account.user_id);
+        } else {
+          roleCreated = true;
+          const row = {
+            id: db.nextId('users'),
+            openid: account.wx_openid || '',
+            phone,
+            nickname: account.nickname,
+            avatar: account.avatar,
+            total_orders: 0,
+            total_spent: 0,
+            created_at: db.now()
+          };
+          db.data.users.push(row);
+          account.user_id = row.id;
+          profile = row;
+        }
+      } else {
+        if (account.driver_id) {
+          profile = (db.data.drivers || []).find(d => d.id === account.driver_id);
+        } else {
+          roleCreated = true;
+          const row = {
+            id: db.nextId('drivers'),
+            openid: account.wx_openid || '',
+            phone,
+            name: account.nickname,
+            avatar: account.avatar,
+            id_card_no: '',
+            status: 'offline',
+            approved: 0, // 司机默认待审核，后台审核通过后才能接单
+            rating: 5.0,
+            total_orders: 0,
+            total_earnings: 0,
+            wallet_balance: 0,
+            level_id: 1,
+            accept_count_7d: 0,
+            last_order_at: null,
+            lat: 0,
+            lng: 0,
+            created_at: db.now()
+          };
+          db.data.drivers.push(row);
+          account.driver_id = row.id;
+          profile = row;
+          db.data.credit_scores = db.data.credit_scores || [];
+        }
+      }
+
+      account.last_login_at = db.now();
+      account.last_login_role = role;
+      db.save();
+
+      const roleId = role === 'user' ? account.user_id : account.driver_id;
+      const token = sign({ id: roleId, account_id: account.id, openid: account.wx_openid || profile.openid || '', role });
+      res.json({
+        code: 0,
+        message: isNewAccount ? '注册成功' : (roleCreated ? '身份开通成功' : '登录成功'),
+        data: {
+          token,
+          role,
+          profile,
+          account: { id: account.id, phone: account.phone, nickname: account.nickname, avatar: account.avatar },
+          is_new_account: isNewAccount,
+          role_created: roleCreated,
+          driver_need_approve: role === 'driver' && Number(profile.approved) === 0
+        }
+      });
+    } catch (e) {
+      res.status(500).json({ code: 500, message: e.message });
+    }
   });
 
   /**
@@ -283,6 +427,53 @@ module.exports = function (jwt, JWT_SECRET, authMiddleware, uploadMiddleware) {
     const profile = role === 'user' ? db.data.users.find(u => u.id === targetId) : db.data.drivers.find(d => d.id === targetId);
     const token = sign({ id: targetId, account_id: account.id, openid: account.wx_openid || '', role });
     res.json({ code: 0, message: '切换成功', data: { token, role, profile } });
+  });
+
+  /**
+   * 6.5 更新当前账号资料（微信头像/昵称，登录后调用）
+   * POST /api/auth/profile { nickname?, avatar? }  需要已登录
+   * 同步更新 unified_accounts 与当前角色表（users.nickname / drivers.name）
+   * 仅在入参非空时更新，避免部分更新清空已有资料
+   */
+  router.post('/profile', authMiddleware, (req, res) => {
+    try {
+      const body = req.body || {};
+      const nickname = typeof body.nickname === 'string' ? body.nickname.trim().slice(0, 20) : '';
+      const avatar = typeof body.avatar === 'string' ? body.avatar.trim().slice(0, 500) : '';
+      const account = (db.data.unified_accounts || []).find(a => a.id === req.user.account_id);
+      if (!account) return res.status(404).json({ code: 404, message: '账号不存在' });
+
+      if (nickname) account.nickname = nickname;
+      if (avatar) account.avatar = avatar;
+
+      let profile = null;
+      if (req.user.role === 'user' && account.user_id) {
+        const u = (db.data.users || []).find(x => x.id === account.user_id);
+        if (u) {
+          if (nickname) u.nickname = nickname;
+          if (avatar) u.avatar = avatar;
+          profile = u;
+        }
+      } else if (req.user.role === 'driver' && account.driver_id) {
+        const d = (db.data.drivers || []).find(x => x.id === account.driver_id);
+        if (d) {
+          if (nickname) d.name = nickname;
+          if (avatar) d.avatar = avatar;
+          profile = d;
+        }
+      }
+      db.save();
+      res.json({
+        code: 0,
+        message: '资料已更新',
+        data: {
+          profile,
+          account: { id: account.id, phone: account.phone, nickname: account.nickname, avatar: account.avatar }
+        }
+      });
+    } catch (e) {
+      res.status(500).json({ code: 500, message: e.message });
+    }
   });
 
   /**

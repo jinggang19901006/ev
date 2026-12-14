@@ -50,8 +50,11 @@
     dispatch: '订单调度',
     payments: '支付流水',
     credit: '信用积分',
+    points: '签到积分运营',
     config: '系统配置',
-    withdrawals: '提现管理'
+    withdrawals: '提现管理',
+    mallProducts: '商城商品管理',
+    mallOrders: '商城订单与发货'
   };
 
   /* ============================================================
@@ -69,6 +72,13 @@
     dispatch: { orderId: '', recommend: null, levels: [], weights: null, queue: [], logs: [] },
     payments: { page: 1, pageSize: 20, total: 0, list: [], filterType: 'all', status: 'all' },
     credit: { users: [], history: {}, selectedUserId: null, adjustForm: { userId: null, delta: '', reason: '' } },
+    // 签到积分运营
+    points: {
+      overview: null,
+      accounts: { page: 1, pageSize: 10, total: 0, list: [], keyword: '' },
+      records: { page: 1, pageSize: 15, total: 0, list: [], changeType: 'all', userId: '' },
+      tierLoaded: false
+    },
     withdrawals: { page: 1, pageSize: 50, total: 0, list: [], status: 'all', processingId: null, action: '' },
     currentOrderId: null,
     currentDriver: null,
@@ -338,8 +348,11 @@
     else if (viewName === 'dispatch') loadDispatch();
     else if (viewName === 'payments') loadPayments();
     else if (viewName === 'credit') loadCredit();
+    else if (viewName === 'points') loadPointsView();
     else if (viewName === 'config') loadConfig();
     else if (viewName === 'withdrawals') loadWithdrawals();
+    else if (viewName === 'mallProducts') loadMallProducts();
+    else if (viewName === 'mallOrders') loadMallOrders();
   }
 
   function refreshCurrentView() {
@@ -353,8 +366,11 @@
     else if (state.currentView === 'dispatch') loadDispatch();
     else if (state.currentView === 'payments') loadPayments();
     else if (state.currentView === 'credit') loadCredit();
+    else if (state.currentView === 'points') loadPointsView();
     else if (state.currentView === 'config') loadConfig();
     else if (state.currentView === 'withdrawals') loadWithdrawals();
+    else if (state.currentView === 'mallProducts') loadMallProducts();
+    else if (state.currentView === 'mallOrders') loadMallOrders();
   }
 
   /* ============================================================
@@ -554,18 +570,23 @@
       const vehicle = VEHICLE_MAP[order.vehicle_type] || { label: order.vehicle_type };
       const canCancel = !['completed', 'cancelled'].includes(order.status);
       const canAssign = !['completed', 'cancelled'].includes(order.status);
+      const pricingPending = Number(order.pricing_pending) === 1;
+      const pricingTag = pricingPending
+        ? `<div style="margin-top:4px"><span class="badge" style="background:rgba(245,158,11,.15);color:#f59e0b;border:1px solid rgba(245,158,11,.4)" title="${escapeHtml(order.pricing_pending_reason || '驾车距离计价失败')}">价格待复核</span></div>`
+        : '';
       html += `
         <tr>
           <td class="table-cell-mono">${escapeHtml(order.order_no || '-')}</td>
           <td>${getVehicleTag(order.vehicle_type)}</td>
           <td>${escapeHtml(order.vehicle_plate || '-')}</td>
-          <td>${getStatusBadge(order.status)}</td>
+          <td>${getStatusBadge(order.status)}${pricingTag}</td>
           <td class="table-cell-amount">${formatMoney(order.total_price)}</td>
           <td>${order.driver_name ? escapeHtml(order.driver_name) : '<span style="color:#94a3b8">未分配</span>'}</td>
           <td>${escapeHtml(order.user_name || order.user_phone || '-')}</td>
           <td>${formatDate(order.created_at)}</td>
           <td>
             <div class="table-actions">
+              ${pricingPending ? `<button class="btn btn-warning btn-sm" onclick="App.repriceOrder(${order.id})">重算</button>` : ''}
               <button class="btn btn-ghost btn-sm" onclick="App.viewOrderDetail(${order.id})">详情</button>
               <button class="btn btn-outline btn-sm" onclick="App.openPriceModal(${order.id})">改价</button>
               ${canAssign ? `<button class="btn btn-outline btn-sm" onclick="App.openAssignModal(${order.id})">指派</button>` : ''}
@@ -863,6 +884,17 @@
       loadOrders();
     } catch (err) {
       showToast(err.message || '操作失败', 'error');
+    }
+  }
+
+  // 价格待复核：按实时驾车距离重算（算路配额恢复后由调度员触发）
+  async function repriceOrder(id) {
+    try {
+      const data = (await API.repricingOrder(id)) || {};
+      showToast('已重算：' + (data.distance_km || 0) + 'km / ' + formatMoney(data.total_price), 'success');
+      loadOrders();
+    } catch (err) {
+      showToast(err.message || '重算失败，请确认腾讯算路配额已恢复', 'error');
     }
   }
 
@@ -1398,6 +1430,20 @@
                 <span class="field-unit">元/km</span>
               </div>
             </div>
+            <div class="pricing-field">
+              <label>基础补电量</label>
+              <div class="field-input">
+                <input type="number" step="0.1" min="0" id="price-kwh-${config.id}" value="${Number(config.base_kwh || 0).toFixed(1)}">
+                <span class="field-unit">度（含在基础价内）</span>
+              </div>
+            </div>
+            <div class="pricing-field">
+              <label>超电量单价</label>
+              <div class="field-input">
+                <input type="number" step="0.01" min="0" id="price-kwhprice-${config.id}" value="${Number(config.extra_kwh_price || 0).toFixed(2)}">
+                <span class="field-unit">元/度</span>
+              </div>
+            </div>
             <div class="pricing-toggle">
               <span class="toggle-label">启用此定价</span>
               <label class="switch">
@@ -1422,13 +1468,17 @@
     const nightPrice = parseFloat($('#price-night-' + id).value);
     const baseDistanceKm = parseFloat($('#price-base-' + id).value);
     const extraPerKm = parseFloat($('#price-extra-' + id).value);
+    const baseKwh = parseFloat($('#price-kwh-' + id).value);
+    const extraKwhPrice = parseFloat($('#price-kwhprice-' + id).value);
     const isActive = $('#price-active-' + id).checked;
 
-    if (isNaN(dayPrice) || isNaN(nightPrice) || isNaN(baseDistanceKm) || isNaN(extraPerKm)) {
+    if (isNaN(dayPrice) || isNaN(nightPrice) || isNaN(baseDistanceKm) || isNaN(extraPerKm)
+      || isNaN(baseKwh) || isNaN(extraKwhPrice)) {
       showToast('请填写有效的数值', 'error');
       return;
     }
-    if (dayPrice < 0 || nightPrice < 0 || baseDistanceKm < 0 || extraPerKm < 0) {
+    if (dayPrice < 0 || nightPrice < 0 || baseDistanceKm < 0 || extraPerKm < 0
+      || baseKwh < 0 || extraKwhPrice < 0) {
       showToast('数值不能为负数', 'error');
       return;
     }
@@ -1438,10 +1488,19 @@
       title: '确认修改定价',
       message: '确定修改「' + (config.vehicle_name || v.label) + '」的定价配置吗？',
       desc: '白天 ¥' + dayPrice.toFixed(2) + ' / 夜间 ¥' + nightPrice.toFixed(2) +
-        ' / 基础距离 ' + baseDistanceKm.toFixed(1) + 'km / 超距 ¥' + extraPerKm.toFixed(2) + '/km',
+        ' / 基础距离 ' + baseDistanceKm.toFixed(1) + 'km / 超距 ¥' + extraPerKm.toFixed(2) + '/km' +
+        ' / 基础补电 ' + baseKwh.toFixed(1) + '度 / 超电量 ¥' + extraKwhPrice.toFixed(2) + '/度',
       confirmText: '确认修改',
       onConfirm: function () {
-        doSavePricing(id, { dayPrice: dayPrice, nightPrice: nightPrice, baseDistanceKm: baseDistanceKm, extraPerKm: extraPerKm, isActive: isActive });
+        doSavePricing(id, {
+          dayPrice: dayPrice,
+          nightPrice: nightPrice,
+          baseDistanceKm: baseDistanceKm,
+          extraPerKm: extraPerKm,
+          baseKwh: baseKwh,
+          extraKwhPrice: extraKwhPrice,
+          isActive: isActive
+        });
       }
     });
   }
@@ -1562,10 +1621,12 @@
      ============================================================ */
   const CONFIG_GROUPS = {
     business: { title: '资金与结算', desc: '影响平台抽佣、司机提现和用户预付金额。' },
+    points: { title: '签到与积分', desc: '控制用户签到奖励、积分抵扣汇率与上限；里程碑规则在“签到积分”页面编辑。' },
     credit: { title: '信用与防逃单', desc: '影响用户下单资格、逾期判定和信用分变动。' },
     auth: { title: '短信与微信接入', desc: '开发环境可使用模拟能力，生产环境必须填写真实平台参数。' },
     map: { title: '地图与路线计价', desc: '订单距离和超距费用依赖腾讯地图真实驾车路线；密钥无效时系统将停止报价和派单。' },
     dispatch: { title: '订单调度', desc: '影响候选司机筛选和综合排序；建议优先在“订单调度”页面成组修改。' },
+    mall: { title: '商城模块', desc: '控制小程序商城入口的展示与隐藏；关闭后数据保留，仅隐藏前端入口。' },
     other: { title: '其他设置', desc: '未分类的系统参数。' }
   };
 
@@ -1575,6 +1636,13 @@
     deposit_ratio: { group:'business', title:'下单押金比例', type:'number', min:0, max:1, step:0.05, unit:'比例', recommended:'0.30', range:'0-1', impact:'按订单总额计算押金。数值越大防逃单能力越强，但用户预付压力越高。', display:v => `${(Number(v)*100).toFixed(0)}%` },
     deposit_min_amount: { group:'business', title:'最低押金金额', type:'number', min:0, max:10000, step:1, unit:'元', recommended:'50', range:'0-10000元', impact:'比例计算结果低于该值时按此金额收取；提高后小额订单的预付金额会增加。', display:v => `¥${Number(v).toFixed(2)}` },
 
+    points_enabled: { group:'points', title:'启用签到积分', type:'select', options:[['1','启用'],['0','停用']], recommended:'启用', range:'启用 / 停用', impact:'停用后用户端签到入口与积分能力整体关闭，已有积分保留但不可获取。' },
+    sign_base_points: { group:'points', title:'每日签到基础积分', type:'number', min:0, max:10000, step:1, unit:'分/天', recommended:'5', range:'0-10000分', impact:'用户每日签到固定获得的积分；设为0时仅里程碑奖励有效。' },
+    sign_tier_rules: { group:'points', title:'连续签到里程碑规则', type:'text', hidden:true, range:'JSON数组', impact:'请在“签到积分”页面使用专用编辑器修改，此处不直接展示。' },
+    points_deduct_enabled: { group:'points', title:'允许积分抵扣费用', type:'select', options:[['1','允许'],['0','不允许']], recommended:'允许', range:'允许 / 不允许', impact:'停用后支付页不再出现积分抵扣选项，已获积分只能留存。' },
+    points_rate: { group:'points', title:'积分抵扣汇率', type:'number', min:1, max:100000, step:1, unit:'积分/元', recommended:'100', range:'1-100000积分抵1元', impact:'多少积分抵1元。数值越大抵扣越“贵”，如100表示100积分=1元。' },
+    points_max_deduct_ratio: { group:'points', title:'单笔最高抵扣比例', type:'number', min:0, max:1, step:0.05, unit:'比例', recommended:'0.30', range:'0-1', impact:'单笔订单积分抵扣金额占可抵扣基数的上限；0.3表示最多抵30%，设为0等于禁止抵扣。', display:v => `${(Number(v)*100).toFixed(0)}%` },
+
     escape_penalty_score: { group:'credit', title:'逃单扣分', type:'number', min:0, max:100, step:1, unit:'分/次', recommended:'30', range:'0-100分', impact:'数值越大，逾期未支付对用户信用影响越严重。' },
     bad_rating_penalty_score: { group:'credit', title:'差评扣分', type:'number', min:0, max:100, step:1, unit:'分/次', recommended:'5', range:'0-100分', impact:'用于差评场景的信用扣减；过高可能导致用户因单次评价失去下单资格。' },
     pay_on_time_bonus_score: { group:'credit', title:'按时支付奖励', type:'number', min:0, max:20, step:1, unit:'分/次', recommended:'2', range:'0-20分', impact:'用户在规定时间内支付尾款时增加信用分；数值越大恢复信用越快。' },
@@ -1582,6 +1650,8 @@
     unpaid_pay_timeout_hours: { group:'credit', title:'尾款逾期时限', type:'number', min:1, max:168, step:1, unit:'小时', recommended:'24', range:'1-168小时', impact:'订单完成后超过该时长仍未付款即判定逃单；数值越小催付越严格。' },
 
     sms_mode: { group:'auth', title:'短信验证码模式', type:'select', options:[['dev','开发模式（固定1234）'],['prod','生产短信服务']], recommended:'开发用dev，上线用prod', range:'dev / prod', impact:'prod 会调用真实短信服务；未完成短信供应商配置前不要切换到生产模式。' },
+    sms_resend_seconds: { group:'auth', title:'短信重发间隔', type:'number', min:10, max:600, step:1, unit:'秒', recommended:'60', range:'10-600秒', impact:'同一手机号两次发送验证码的最小间隔；间隔过短会增加短信成本并触发供应商频控。' },
+    sms_daily_limit: { group:'auth', title:'单手机号每日发送上限', type:'number', min:1, max:100, step:1, unit:'条/天', recommended:'10', range:'1-100条', impact:'超过上限后当天不再向该手机号发送验证码，用于防刷和控制短信费用。' },
     wx_appid: { group:'auth', title:'微信小程序 AppID', type:'text', maxLength:128, allowEmpty:true, range:'最多128字符', impact:'用于微信登录和支付身份识别；生产环境必填。' },
     wx_appsecret: { group:'auth', title:'微信小程序 AppSecret', type:'password', maxLength:256, allowEmpty:true, sensitive:true, range:'最多256字符', impact:'用于服务端换取微信凭证。属于敏感信息，不应对外泄露。' },
     wx_merchant_id: { group:'auth', title:'微信支付商户号', type:'text', maxLength:64, allowEmpty:true, range:'最多64字符', impact:'用于发起真实微信支付；留空时当前开发环境会使用模拟支付。' },
@@ -1599,7 +1669,9 @@
     dispatch_level_weight: { group:'dispatch', title:'服务等级权重', type:'number', min:0, max:1, step:0.05, unit:'权重', recommended:'0.20', range:'0-1', impact:'越大越优先选择V等级和派单系数高的司机。四项权重建议合计为1。' },
     dispatch_order_weight: { group:'dispatch', title:'近7日均衡权重', type:'number', min:0, max:1, step:0.05, unit:'权重', recommended:'0.15', range:'0-1', impact:'越大越照顾近7日接单较少的司机，分配更均衡。四项权重建议合计为1。' },
     dispatch_max_candidates: { group:'dispatch', title:'最大候选司机数', type:'number', min:1, max:50, step:1, unit:'人', recommended:'10', range:'1-50人', impact:'数值越大可供后台选择的人越多，但计算和页面信息也更多。' },
-    dispatch_max_distance_km: { group:'dispatch', title:'最大调度半径', type:'number', min:1, max:300, step:1, unit:'公里', recommended:'30', range:'1-300公里', impact:'半径外司机不会进入候选；过小可能无人可派，过大会增加司机空驶距离。' }
+    dispatch_max_distance_km: { group:'dispatch', title:'最大调度半径', type:'number', min:1, max:300, step:1, unit:'公里', recommended:'30', range:'1-300公里', impact:'半径外司机不会进入候选；过小可能无人可派，过大会增加司机空驶距离。' },
+
+    mall_enabled: { group:'mall', title:'商城模块开关', type:'select', options:[['1','开启（前端展示商城）'],['0','关闭（隐藏入口）']], recommended:'关闭', range:'开启 / 关闭', impact:'关闭后小程序 tabBar 与“我的”中的商城入口全部隐藏，商品与订单数据保留，重新开启即恢复展示。' }
   };
 
   async function loadConfig() {
@@ -1623,6 +1695,8 @@
 
     const grouped = {};
     configs.forEach(config => {
+      // hidden 项（如 sign_tier_rules）在专用页面编辑，通用配置列表不展示
+      if (CONFIG_META[config.key] && CONFIG_META[config.key].hidden) return;
       const group = (CONFIG_META[config.key] || {}).group || 'other';
       (grouped[group] = grouped[group] || []).push(config);
     });
@@ -1992,6 +2066,32 @@
       }
     });
 
+    // 签到积分运营
+    $('#pointsRefreshBtn').addEventListener('click', function () {
+      loadPointsView();
+      showToast('积分数据已刷新', 'info');
+    });
+    $('#saveTierRulesBtn').addEventListener('click', saveTierRules);
+    $('#pointsAdjustBtn').addEventListener('click', submitPointsAdjust);
+    $('#pointsRecordQueryBtn').addEventListener('click', applyPointsRecordFilter);
+    $('#pointsTypeFilter').addEventListener('change', applyPointsRecordFilter);
+    $('#pointsUserIdFilter').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') applyPointsRecordFilter();
+    });
+    const debouncedPointsAccountSearch = debounce(function () {
+      state.points.accounts.keyword = $('#pointsAccountKeyword').value.trim();
+      state.points.accounts.page = 1;
+      loadPointsAccounts(false);
+    }, 500);
+    $('#pointsAccountKeyword').addEventListener('input', debouncedPointsAccountSearch);
+    $('#pointsAccountKeyword').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        state.points.accounts.keyword = this.value.trim();
+        state.points.accounts.page = 1;
+        loadPointsAccounts(false);
+      }
+    });
+
     // 确认对话框
     $('#confirmOkBtn').addEventListener('click', function () {
       closeModal('confirmModal');
@@ -2036,6 +2136,8 @@
       $('#sidebar').classList.remove('open');
       $('#sidebarBackdrop').classList.remove('show');
     });
+
+    bindMallEvents();
   }
 
   /* ============================================================
@@ -2603,6 +2705,685 @@
   }
 
   /* ============================================================
+     签到积分运营
+     ============================================================ */
+  const POINTS_TYPE_META = {
+    sign: { label: '每日签到', cls: 'pt-sign' },
+    sign_bonus: { label: '连续签到奖励', cls: 'pt-bonus' },
+    order_deduct: { label: '下单抵扣', cls: 'pt-deduct' },
+    refund: { label: '退款返还', cls: 'pt-refund' },
+    admin_adjust: { label: '手动调整', cls: 'pt-adjust' }
+  };
+
+  function prettyTierRules(raw) {
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch (e) {
+      return raw || '';
+    }
+  }
+
+  async function loadPointsView() {
+    try {
+      const tasks = [
+        API.pointsOverview(),
+        loadPointsAccounts(true),
+        loadPointsRecords(true)
+      ];
+      if (!state.points.tierLoaded) tasks.push(loadTierRules());
+      const [overview] = await Promise.all(tasks);
+      state.points.overview = overview;
+      renderPointsOverview();
+    } catch (err) {
+      $('#pointsOverview').innerHTML =
+        '<div class="empty-state"><div class="empty-icon">⚠️</div><p>' + escapeHtml(err.message || '积分数据加载失败') + '</p></div>';
+      showToast(err.message || '积分数据加载失败', 'error');
+    }
+  }
+
+  function renderPointsOverview() {
+    const o = state.points.overview || {};
+    const rateText = (o.rate || 0) + ' 积分抵 1 元';
+    const signText = o.signEnabled ? '签到已启用' : '签到已停用';
+    const deductText = o.deductEnabled ? '抵扣已开放' : '抵扣已关闭';
+    let html = '';
+    html += renderStatCard('积分账户数', formatNumber(o.accountCount), 'bg-blue', '👥', '已产生积分账户的用户');
+    html += renderStatCard('今日签到人次', formatNumber(o.todaySignCount), 'bg-green', '📅', signText);
+    html += renderStatCard('积分总存量', formatNumber(o.totalBalance), 'bg-yellow', '🎁', '全部用户余额合计');
+    html += renderStatCard('累计发放积分', formatNumber(o.totalEarned), 'bg-blue', '⬆️', '签到与手动发放合计');
+    html += renderStatCard('累计消耗积分', formatNumber(o.totalUsed), 'bg-red', '⬇️', '下单抵扣合计');
+    html += renderStatCard('抵扣汇率', rateText, 'bg-green', '💱', deductText);
+    $('#pointsOverview').innerHTML = '<div class="stat-grid points-stat-grid">' + html + '</div>';
+  }
+
+  async function loadTierRules() {
+    const configs = await API.getConfig();
+    const tier = configs.find(c => c.key === 'sign_tier_rules');
+    $('#pointsTierRules').value = prettyTierRules(tier ? tier.value : '');
+    state.points.tierLoaded = true;
+  }
+
+  async function saveTierRules() {
+    const text = $('#pointsTierRules').value.trim();
+    let rules;
+    if (!text) {
+      rules = [];
+    } else {
+      try {
+        rules = JSON.parse(text);
+      } catch (e) {
+        showToast('JSON 格式错误，请检查后重试', 'error');
+        return;
+      }
+      if (!Array.isArray(rules)) {
+        showToast('规则必须是 JSON 数组', 'error');
+        return;
+      }
+      for (const item of rules) {
+        if (!item || !Number.isInteger(Number(item.day)) || Number(item.day) <= 0) {
+          showToast('每项 day 必须为正整数（连续天数）', 'error');
+          return;
+        }
+        const bonus = Number(item.bonus);
+        if (!Number.isFinite(bonus) || bonus < 0) {
+          showToast('每项 bonus 必须为非负数字（额外积分）', 'error');
+          return;
+        }
+      }
+    }
+    const compact = rules.map(item => ({
+      day: Number(item.day),
+      bonus: Number(item.bonus),
+      name: String(item.name || ('连续签到' + item.day + '天')).slice(0, 30)
+    }));
+    showConfirm({
+      title: '确认保存签到规则',
+      message: '保存后用户端签到页立即按新规则展示里程碑奖励。',
+      desc: '共 ' + compact.length + ' 条里程碑：' + compact.map(r => '第' + r.day + '天+' + r.bonus + '分').join('，'),
+      confirmText: '确认保存',
+      onConfirm: async function () {
+        try {
+          await API.updateConfig({
+            key: 'sign_tier_rules',
+            value: JSON.stringify(compact),
+            description: '连续签到里程碑奖励JSON：day=连续天数，bonus=当日额外积分'
+          });
+          $('#pointsTierRules').value = JSON.stringify(compact, null, 2);
+          showToast('签到规则已更新', 'success');
+        } catch (err) {
+          showToast(err.message || '保存失败', 'error');
+        }
+      }
+    });
+  }
+
+  async function loadPointsAccounts(silent) {
+    const tbody = $('#pointsAccountsBody');
+    if (!silent) tbody.innerHTML = '<tr><td colspan="9"><div class="loading-state"><div class="spinner"></div><p>正在加载积分账户...</p></div></td></tr>';
+    try {
+      const st = state.points.accounts;
+      const params = { page: st.page, pageSize: st.pageSize };
+      if (st.keyword) params.keyword = st.keyword;
+      const data = await API.pointsAccounts(params);
+      st.list = data.list || [];
+      st.total = data.total || 0;
+      renderPointsAccountsTable();
+      renderPointsAccountsPagination();
+    } catch (err) {
+      tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">⚠️</div><p>' + escapeHtml(err.message || '加载失败') + '</p></div></td></tr>';
+      $('#pointsAccountsPagination').innerHTML = '';
+    }
+  }
+
+  function renderPointsAccountsTable() {
+    const tbody = $('#pointsAccountsBody');
+    const list = state.points.accounts.list;
+    if (!list || list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">🎁</div><p>暂无积分账户</p></div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (a) {
+      return `
+        <tr>
+          <td class="table-cell-mono">${Number(a.user_id)}</td>
+          <td><strong>${escapeHtml(a.user_nickname || '微信用户')}</strong></td>
+          <td class="table-cell-mono">${escapeHtml(a.user_phone || '-')}</td>
+          <td><strong class="points-balance">${formatNumber(a.balance)}</strong></td>
+          <td>${formatNumber(a.total_earned)}</td>
+          <td>${formatNumber(a.total_used)}</td>
+          <td>${formatNumber(a.sign_continuous_days)} 天</td>
+          <td class="table-cell-mono">${escapeHtml(a.sign_last_date || '-')}</td>
+          <td>
+            <div class="table-actions">
+              <button class="btn btn-ghost btn-sm" onclick="App.pointsFillAdjust(${Number(a.user_id)})">调整</button>
+              <button class="btn btn-ghost btn-sm" onclick="App.pointsQueryUserRecords(${Number(a.user_id)})">流水</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+  }
+
+  function renderPointsAccountsPagination() {
+    const st = state.points.accounts;
+    const totalPages = Math.ceil(st.total / st.pageSize) || 1;
+    const start = st.total === 0 ? 0 : (st.page - 1) * st.pageSize + 1;
+    const end = Math.min(st.page * st.pageSize, st.total);
+    let html = '<div class="pagination-info">共 ' + formatNumber(st.total) + ' 条，当前 ' + start + '-' + end + '</div>';
+    html += '<div class="pagination-controls">';
+    html += '<button class="page-btn" ' + (st.page <= 1 ? 'disabled' : '') + ' onclick="App.goPointsAccountPage(' + (st.page - 1) + ')">‹</button>';
+    getPageNumbers(st.page, totalPages).forEach(function (p) {
+      if (p === '...') {
+        html += '<span style="padding:0 4px;color:#94a3b8;">...</span>';
+      } else {
+        html += '<button class="page-btn ' + (p === st.page ? 'active' : '') + '" onclick="App.goPointsAccountPage(' + p + ')">' + p + '</button>';
+      }
+    });
+    html += '<button class="page-btn" ' + (st.page >= totalPages ? 'disabled' : '') + ' onclick="App.goPointsAccountPage(' + (st.page + 1) + ')">›</button>';
+    html += '</div>';
+    $('#pointsAccountsPagination').innerHTML = html;
+  }
+
+  function goPointsAccountPage(page) {
+    const st = state.points.accounts;
+    const totalPages = Math.ceil(st.total / st.pageSize) || 1;
+    if (page < 1 || page > totalPages) return;
+    st.page = page;
+    loadPointsAccounts(false);
+  }
+
+  async function loadPointsRecords(silent) {
+    const tbody = $('#pointsRecordsBody');
+    if (!silent) tbody.innerHTML = '<tr><td colspan="8"><div class="loading-state"><div class="spinner"></div><p>正在加载积分流水...</p></div></td></tr>';
+    try {
+      const st = state.points.records;
+      const params = { page: st.page, pageSize: st.pageSize, change_type: st.changeType };
+      if (st.userId) params.user_id = st.userId;
+      const data = await API.pointsRecords(params);
+      st.list = data.list || [];
+      st.total = data.total || 0;
+      renderPointsRecordsTable();
+      renderPointsRecordsPagination();
+    } catch (err) {
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">⚠️</div><p>' + escapeHtml(err.message || '加载失败') + '</p></div></td></tr>';
+      $('#pointsRecordsPagination').innerHTML = '';
+    }
+  }
+
+  function renderPointsRecordsTable() {
+    const tbody = $('#pointsRecordsBody');
+    const list = state.points.records.list;
+    if (!list || list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📄</div><p>暂无积分流水</p></div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (r) {
+      const meta = POINTS_TYPE_META[r.change_type] || { label: r.change_type || '未知', cls: 'pt-adjust' };
+      const delta = Number(r.change_amount) || 0;
+      const deltaCls = delta >= 0 ? 'points-delta-plus' : 'points-delta-minus';
+      const deltaText = (delta >= 0 ? '+' : '') + formatNumber(delta);
+      const userText = (r.user_nickname || '微信用户') + '（ID:' + Number(r.user_id) + '）';
+      return `
+        <tr>
+          <td class="table-cell-mono">${Number(r.id)}</td>
+          <td>${escapeHtml(userText)}</td>
+          <td><span class="points-type ${meta.cls}">${escapeHtml(meta.label)}</span></td>
+          <td><strong class="${deltaCls}">${deltaText}</strong></td>
+          <td>${formatNumber(r.balance_after)}</td>
+          <td class="table-cell-mono">${escapeHtml(r.order_no || (r.related_order_id ? '订单ID:' + r.related_order_id : '-'))}</td>
+          <td>${escapeHtml(r.remark || '-')}</td>
+          <td class="table-cell-mono">${escapeHtml(formatDate(r.created_at))}</td>
+        </tr>`;
+    }).join('');
+  }
+
+  function renderPointsRecordsPagination() {
+    const st = state.points.records;
+    const totalPages = Math.ceil(st.total / st.pageSize) || 1;
+    const start = st.total === 0 ? 0 : (st.page - 1) * st.pageSize + 1;
+    const end = Math.min(st.page * st.pageSize, st.total);
+    let html = '<div class="pagination-info">共 ' + formatNumber(st.total) + ' 条，当前 ' + start + '-' + end + '</div>';
+    html += '<div class="pagination-controls">';
+    html += '<button class="page-btn" ' + (st.page <= 1 ? 'disabled' : '') + ' onclick="App.goPointsRecordPage(' + (st.page - 1) + ')">‹</button>';
+    getPageNumbers(st.page, totalPages).forEach(function (p) {
+      if (p === '...') {
+        html += '<span style="padding:0 4px;color:#94a3b8;">...</span>';
+      } else {
+        html += '<button class="page-btn ' + (p === st.page ? 'active' : '') + '" onclick="App.goPointsRecordPage(' + p + ')">' + p + '</button>';
+      }
+    });
+    html += '<button class="page-btn" ' + (st.page >= totalPages ? 'disabled' : '') + ' onclick="App.goPointsRecordPage(' + (st.page + 1) + ')">›</button>';
+    html += '</div>';
+    $('#pointsRecordsPagination').innerHTML = html;
+  }
+
+  function goPointsRecordPage(page) {
+    const st = state.points.records;
+    const totalPages = Math.ceil(st.total / st.pageSize) || 1;
+    if (page < 1 || page > totalPages) return;
+    st.page = page;
+    loadPointsRecords(false);
+  }
+
+  function applyPointsRecordFilter() {
+    state.points.records.changeType = $('#pointsTypeFilter').value || 'all';
+    state.points.records.userId = $('#pointsUserIdFilter').value.trim();
+    state.points.records.page = 1;
+    loadPointsRecords(false);
+  }
+
+  function pointsFillAdjust(userId) {
+    $('#adjustUserId').value = userId;
+    $('#adjustAmount').focus();
+    showToast('已填入用户 ID，请填写调整分值与原因', 'info');
+  }
+
+  function pointsQueryUserRecords(userId) {
+    $('#pointsUserIdFilter').value = userId;
+    applyPointsRecordFilter();
+    showToast('已按用户 ID 筛选流水', 'info');
+  }
+
+  function submitPointsAdjust() {
+    const userId = parseInt($('#adjustUserId').value, 10);
+    const amount = parseInt($('#adjustAmount').value, 10);
+    const remark = $('#adjustRemark').value.trim();
+    if (!Number.isInteger(userId) || userId <= 0) {
+      showToast('请填写有效的用户 ID', 'error');
+      return;
+    }
+    if (!Number.isInteger(amount) || amount === 0) {
+      showToast('调整分值必须为非零整数（正数增加/负数扣减）', 'error');
+      return;
+    }
+    if (!remark) {
+      showToast('请填写调整原因，便于审计追溯', 'error');
+      return;
+    }
+    showConfirm({
+      title: '确认手动调整积分',
+      message: '用户 ID：' + userId + '，调整 ' + (amount > 0 ? '+' : '') + amount + ' 积分',
+      desc: '原因：' + remark,
+      confirmText: '确认调整',
+      onConfirm: async function () {
+        try {
+          await API.pointsAdjust({ user_id: userId, amount: amount, remark: remark });
+          showToast('积分调整成功', 'success');
+          $('#adjustUserId').value = '';
+          $('#adjustAmount').value = '';
+          $('#adjustRemark').value = '';
+          // 调整后刷新总览与两张表
+          const [overview] = await Promise.all([
+            API.pointsOverview(),
+            loadPointsAccounts(true),
+            loadPointsRecords(true)
+          ]);
+          state.points.overview = overview;
+          renderPointsOverview();
+        } catch (err) {
+          showToast(err.message || '调整失败', 'error');
+        }
+      }
+    });
+  }
+
+  /* ============================================================
+     商城模块：商品管理 + 订单发货 + 模块开关
+     ============================================================ */
+  const MALL_STATUS_TEXT = {
+    pending_pay: '待付款', paid: '待发货', shipped: '待收货',
+    completed: '已完成', cancelled: '已取消'
+  };
+  state.mall = {
+    products: [], orders: [], stats: null,
+    productKeyword: '', productStatus: 'all',
+    orderStatus: 'all', orderKeyword: '',
+    editingId: null, editImages: [], shippingId: null, enabled: false
+  };
+
+  function mallImg(url) {
+    if (!url) return '';
+    if (/^(https?:|cloud:|data:)/.test(String(url))) return url;
+    return window.location.origin + (String(url).startsWith('/') ? '' : '/') + url;
+  }
+
+  async function loadMallProducts() {
+    const body = $('#mallProductsBody');
+    body.innerHTML = `<tr><td colspan="10" class="loading-state"><div class="spinner"></div><p>加载中...</p></td></tr>`;
+    try {
+      const [listData, stats, configs] = await Promise.all([
+        API.mallProducts({ keyword: state.mall.productKeyword, status: state.mall.productStatus }),
+        API.mallStats().catch(() => null),
+        API.getConfig().catch(() => [])
+      ]);
+      state.mall.products = (listData && listData.list) || [];
+      state.mall.stats = stats;
+      const mallCfg = (configs || []).find(c => c.key === 'mall_enabled');
+      state.mall.enabled = String(mallCfg && mallCfg.value) === '1';
+      renderMallSwitch();
+      renderMallStats();
+      renderMallProducts();
+    } catch (e) {
+      body.innerHTML = `<tr><td colspan="10" class="empty-state"><p>${escapeHtml(e.message || '加载失败')}</p></td></tr>`;
+    }
+  }
+
+  function renderMallSwitch() {
+    const sw = $('#mallEnabledSwitch');
+    const txt = $('#mallEnabledText');
+    if (!sw) return;
+    sw.checked = state.mall.enabled;
+    txt.textContent = state.mall.enabled ? '已开启' : '关闭';
+    txt.style.color = state.mall.enabled ? '#10b981' : '#94a3b8';
+  }
+
+  function renderMallStats() {
+    const el = $('#mallProductStats');
+    const s = state.mall.stats;
+    if (!el || !s) return;
+    el.innerHTML = [
+      renderStatCard('商品总数', formatNumber(s.product_total), 'bg-blue', '🛍️', '含下架商品'),
+      renderStatCard('在售', formatNumber(s.on_shelf), 'bg-green', '✓', '前端可见商品'),
+      renderStatCard('已下架', formatNumber(s.off_shelf), 'bg-yellow', '⏸', '暂不对外展示'),
+      renderStatCard('商城营收', formatMoney(s.revenue), 'bg-blue', '💰', '已支付订单总额')
+    ].join('');
+  }
+
+  function renderMallProducts() {
+    const body = $('#mallProductsBody');
+    const list = state.mall.products || [];
+    if (!list.length) {
+      body.innerHTML = `<tr><td colspan="10" class="empty-state"><div class="empty-icon">📦</div><p>暂无商品，点击右上角新建</p></td></tr>`;
+      return;
+    }
+    body.innerHTML = list.map(p => `
+      <tr>
+        <td>${p.id}</td>
+        <td>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <img src="${escapeHtml(mallImg(p.cover))}" alt="" style="width:48px;height:48px;border-radius:8px;object-fit:cover;background:#0f1f36;" onerror="this.style.visibility='hidden'">
+            <span style="max-width:220px;">${escapeHtml(p.name || '')}</span>
+          </div>
+        </td>
+        <td>${escapeHtml(p.category || '-')}</td>
+        <td style="color:#ff6b35;font-weight:700;">${formatMoney(p.price)}</td>
+        <td style="color:#94a3b8;text-decoration:line-through;">${p.original_price ? formatMoney(p.original_price) : '-'}</td>
+        <td>${p.stock <= 0 ? '<span style="color:#ef4444;">0</span>' : p.stock}</td>
+        <td>${p.sales || 0}</td>
+        <td>${formatMoney(p.freight || 0)}</td>
+        <td>${p.status === 'on'
+          ? '<span style="color:#10b981;">● 在售</span>'
+          : '<span style="color:#94a3b8;">● 已下架</span>'}</td>
+        <td>
+          <button class="btn btn-sm ${p.status === 'on' ? 'btn-outline' : 'btn-primary'}" onclick="App.toggleMallProductStatus(${p.id}, '${p.status === 'on' ? 'off' : 'on'}')">
+            ${p.status === 'on' ? '下架' : '上架'}
+          </button>
+          <button class="btn btn-sm btn-outline" onclick="App.openMallProductModal(${p.id})">编辑</button>
+          <button class="btn btn-sm btn-danger" onclick="App.deleteMallProduct(${p.id})">删除</button>
+        </td>
+      </tr>`).join('');
+  }
+
+  async function toggleMallEnabled(checked) {
+    try {
+      await API.updateConfig({ key: 'mall_enabled', value: checked ? '1' : '0' });
+      state.mall.enabled = checked;
+      renderMallSwitch();
+      showToast(checked ? '商城已开启，前端将展示商城入口' : '商城已关闭，前端入口已隐藏', 'success');
+    } catch (e) {
+      renderMallSwitch();
+      showToast(e.message || '操作失败', 'error');
+    }
+  }
+
+  function openMallProductModal(id) {
+    state.mall.editingId = id || null;
+    state.mall.editImages = [];
+    const p = id ? (state.mall.products || []).find(x => Number(x.id) === Number(id)) : null;
+    $('#mallProductModalTitle').textContent = p ? '编辑商品' : '新建商品';
+    $('#mpName').value = p ? p.name || '' : '';
+    $('#mpCategory').value = p ? p.category || '' : '';
+    $('#mpPrice').value = p ? p.price : '';
+    $('#mpOriginalPrice').value = p ? (p.original_price || '') : '';
+    $('#mpStock').value = p ? (p.stock != null ? p.stock : 0) : '';
+    $('#mpFreight').value = p ? (p.freight || 0) : 0;
+    $('#mpSort').value = p ? (p.sort || 0) : 0;
+    $('#mpStatus').value = p ? p.status : 'on';
+    $('#mpDescription').value = p ? p.description || '' : '';
+    $('#mpDetail').value = p ? p.detail || '' : '';
+    state.mall.editImages = p ? (p.images && p.images.length ? p.images.slice() : (p.cover ? [p.cover] : [])) : [];
+    renderMallImageList();
+    openModal('mallProductModal');
+  }
+
+  function renderMallImageList() {
+    const tpl = $('#mpImgTpl');
+    tpl.parentNode.querySelectorAll('.mp-img-item:not(#mpImgTpl)').forEach(n => n.remove());
+    const addBtn = $('#mpImgAddBtn');
+    state.mall.editImages.forEach((url, idx) => {
+      const node = tpl.cloneNode(true);
+      node.style.display = '';
+      node.id = '';
+      node.querySelector('.mp-img').src = mallImg(url);
+      node.querySelector('.mp-img-del').onclick = () => {
+        state.mall.editImages.splice(idx, 1);
+        renderMallImageList();
+      };
+      tpl.parentNode.insertBefore(node, addBtn);
+    });
+  }
+
+  async function handleMallImageUpload(file) {
+    try {
+      const data = await API.mallUploadImage(file);
+      if (data && data.url) {
+        state.mall.editImages.push(data.url);
+        renderMallImageList();
+      }
+    } catch (e) {
+      showToast(e.message || '图片上传失败', 'error');
+    }
+  }
+
+  async function submitMallProduct() {
+    const payload = {
+      name: $('#mpName').value.trim(),
+      category: $('#mpCategory').value.trim(),
+      price: $('#mpPrice').value,
+      original_price: $('#mpOriginalPrice').value || 0,
+      stock: $('#mpStock').value,
+      freight: $('#mpFreight').value || 0,
+      sort: $('#mpSort').value || 0,
+      status: $('#mpStatus').value,
+      description: $('#mpDescription').value.trim(),
+      detail: $('#mpDetail').value,
+      images: state.mall.editImages,
+      cover: state.mall.editImages[0] || ''
+    };
+    if (!payload.name) return showToast('请填写商品名称', 'error');
+    if (!(Number(payload.price) >= 0)) return showToast('请填写正确的售价', 'error');
+    try {
+      if (state.mall.editingId) {
+        await API.mallUpdateProduct(state.mall.editingId, payload);
+      } else {
+        await API.mallCreateProduct(payload);
+      }
+      closeModal('mallProductModal');
+      showToast('商品已保存', 'success');
+      loadMallProducts();
+    } catch (e) {
+      showToast(e.message || '保存失败', 'error');
+    }
+  }
+
+  async function toggleMallProductStatus(id, status) {
+    try {
+      await API.mallSetProductStatus(id, status);
+      showToast(status === 'on' ? '商品已上架' : '商品已下架', 'success');
+      loadMallProducts();
+    } catch (e) {
+      showToast(e.message || '操作失败', 'error');
+    }
+  }
+
+  function deleteMallProduct(id) {
+    showConfirm({
+      title: '删除商品',
+      message: '删除后不可恢复，确定删除该商品吗？',
+      confirmText: '删除',
+      onConfirm: async () => {
+        try {
+          await API.mallDeleteProduct(id);
+          showToast('商品已删除', 'success');
+          loadMallProducts();
+        } catch (e) {
+          showToast(e.message || '删除失败', 'error');
+        }
+      }
+    });
+  }
+
+  async function loadMallOrders() {
+    const body = $('#mallOrdersBody');
+    body.innerHTML = `<tr><td colspan="8" class="loading-state"><div class="spinner"></div><p>加载中...</p></td></tr>`;
+    try {
+      const data = await API.mallOrders({
+        status: state.mall.orderStatus,
+        keyword: state.mall.orderKeyword
+      });
+      state.mall.orders = (data && data.list) || [];
+      renderMallOrders();
+    } catch (e) {
+      body.innerHTML = `<tr><td colspan="8" class="empty-state"><p>${escapeHtml(e.message || '加载失败')}</p></td></tr>`;
+    }
+  }
+
+  function renderMallOrders() {
+    const body = $('#mallOrdersBody');
+    const list = state.mall.orders || [];
+    if (!list.length) {
+      body.innerHTML = `<tr><td colspan="8" class="empty-state"><div class="empty-icon">📭</div><p>暂无相关订单</p></td></tr>`;
+      return;
+    }
+    body.innerHTML = list.map(o => {
+      const goods = (o.items || []).map(g =>
+        `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+          <img src="${escapeHtml(mallImg(g.cover))}" style="width:36px;height:36px;border-radius:6px;object-fit:cover;background:#0f1f36;" onerror="this.style.visibility='hidden'">
+          <span style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(g.name)} ×${g.quantity}</span>
+        </div>`).join('');
+      const track = o.tracking_no
+        ? `${escapeHtml(o.shipping_company || '快递')}<br><code>${escapeHtml(o.tracking_no)}</code>`
+        : '<span style="color:#94a3b8;">未发货</span>';
+      const shipBtn = o.status === 'paid'
+        ? `<button class="btn btn-sm btn-primary" onclick="App.openMallShipModal(${o.id})">发货</button>`
+        : '';
+      return `
+      <tr>
+        <td><code>${escapeHtml(o.order_no)}</code></td>
+        <td style="min-width:220px;">${goods}</td>
+        <td>${escapeHtml((o.receiver && o.receiver.name) || '')}<br><span style="color:#94a3b8;">${escapeHtml((o.receiver && o.receiver.phone) || '')}</span></td>
+        <td style="color:#ff6b35;font-weight:700;">${formatMoney(o.pay_amount)}</td>
+        <td>${escapeHtml(MALL_STATUS_TEXT[o.status] || o.status)}</td>
+        <td style="font-size:12px;">${track}</td>
+        <td style="color:#94a3b8;font-size:12px;">${escapeHtml(o.created_at || '')}</td>
+        <td>${shipBtn}<button class="btn btn-sm btn-outline" onclick="App.viewMallOrder(${o.id})">详情</button></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function openMallShipModal(id) {
+    const order = (state.mall.orders || []).find(o => Number(o.id) === Number(id));
+    if (!order) return;
+    state.mall.shippingId = id;
+    $('#msOrderNo').value = order.order_no || '';
+    $('#msCompany').value = order.shipping_company || '';
+    $('#msTrackingNo').value = order.tracking_no || '';
+    openModal('mallShipModal');
+  }
+
+  async function submitMallShip() {
+    const trackingNo = $('#msTrackingNo').value.trim();
+    if (!trackingNo) return showToast('请填写物流单号', 'error');
+    try {
+      await API.mallShipOrder(state.mall.shippingId, {
+        shipping_company: $('#msCompany').value.trim(),
+        tracking_no: trackingNo
+      });
+      closeModal('mallShipModal');
+      showToast('发货成功', 'success');
+      loadMallOrders();
+    } catch (e) {
+      showToast(e.message || '发货失败', 'error');
+    }
+  }
+
+  function viewMallOrder(id) {
+    const o = (state.mall.orders || []).find(x => Number(x.id) === Number(id));
+    if (!o) return;
+    const r = o.receiver || {};
+    const rows = (o.items || []).map(g =>
+      `<tr><td>${escapeHtml(g.name)}</td><td>${formatMoney(g.price)}</td><td>×${g.quantity}</td><td>${formatMoney(Number(g.price) * Number(g.quantity))}</td></tr>`
+    ).join('');
+    $('#orderDetailBody').innerHTML = `
+      <div style="margin-bottom:16px;">
+        <strong>订单号：</strong><code>${escapeHtml(o.order_no)}</code>
+        <span style="float:right;color:#00d4ff;">${escapeHtml(MALL_STATUS_TEXT[o.status] || o.status)}</span>
+      </div>
+      <div style="margin-bottom:16px;line-height:1.8;">
+        <strong>收货信息</strong><br>
+        ${escapeHtml(r.name || '')} ${escapeHtml(r.phone || '')}<br>
+        ${escapeHtml([r.province, r.city, r.district].filter(Boolean).join(' '))}${escapeHtml(r.detail || '')}
+      </div>
+      <table class="data-table" style="margin-bottom:16px;">
+        <thead><tr><th>商品</th><th>单价</th><th>数量</th><th>小计</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div style="line-height:2;">
+        商品金额：${formatMoney(o.goods_amount)}　运费：${formatMoney(o.freight || 0)}<br>
+        <strong style="color:#ff6b35;">实付：${formatMoney(o.pay_amount)}</strong><br>
+        物流：${o.tracking_no ? escapeHtml((o.shipping_company || '快递') + ' ' + o.tracking_no) : '未发货'}<br>
+        下单时间：${escapeHtml(o.created_at || '')}
+        ${o.pay_time ? '<br>支付时间：' + escapeHtml(o.pay_time) : ''}
+        ${o.ship_time ? '<br>发货时间：' + escapeHtml(o.ship_time) : ''}
+        ${o.remark ? '<br>备注：' + escapeHtml(o.remark) : ''}
+      </div>`;
+    openModal('orderDetailModal');
+  }
+
+  function bindMallEvents() {
+    const sw = $('#mallEnabledSwitch');
+    if (sw) sw.addEventListener('change', function () { toggleMallEnabled(this.checked); });
+    const createBtn = $('#mallProductCreateBtn');
+    if (createBtn) createBtn.addEventListener('click', () => openMallProductModal(null));
+    const searchBtn = $('#mallProductSearchBtn');
+    if (searchBtn) searchBtn.addEventListener('click', () => {
+      state.mall.productKeyword = $('#mallProductKeyword').value.trim();
+      state.mall.productStatus = $('#mallProductStatus').value;
+      loadMallProducts();
+    });
+    const orderSearchBtn = $('#mallOrderSearchBtn');
+    if (orderSearchBtn) orderSearchBtn.addEventListener('click', () => {
+      state.mall.orderStatus = $('#mallOrderStatus').value;
+      state.mall.orderKeyword = $('#mallOrderKeyword').value.trim();
+      loadMallOrders();
+    });
+    const submitProductBtn = $('#mallProductSubmitBtn');
+    if (submitProductBtn) submitProductBtn.addEventListener('click', submitMallProduct);
+    const addImgBtn = $('#mpImgAddBtn');
+    const fileInput = $('#mpImgFile');
+    if (addImgBtn && fileInput) {
+      addImgBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', function () {
+        if (this.files && this.files[0]) {
+          handleMallImageUpload(this.files[0]);
+          this.value = '';
+        }
+      });
+    }
+    const shipBtn = $('#mallShipSubmitBtn');
+    if (shipBtn) shipBtn.addEventListener('click', submitMallShip);
+  }
+
+  /* ============================================================
      暴露公共 API（供 onclick 调用）
      ============================================================ */
   window.App = Object.assign(window.App || {}, {
@@ -2617,7 +3398,16 @@
     reloadDispatch: loadDispatch,
     setPayFilter(k, v) { state.payments[k] = v; state.payments.page = 1; loadPayments(); },
     runEscapeJob,
-    openCreditAdjustModal, submitCreditAdjust
+    openCreditAdjustModal, submitCreditAdjust,
+    goPointsAccountPage,
+    goPointsRecordPage,
+    pointsFillAdjust,
+    pointsQueryUserRecords,
+    toggleMallProductStatus,
+    openMallProductModal,
+    deleteMallProduct,
+    openMallShipModal,
+    viewMallOrder
   });
 
   window.App = Object.assign(window.App || {}, {
@@ -2629,6 +3419,7 @@
     goOrderPage: goOrderPage,
     cancelOrder: cancelOrder,
     deleteOrder: deleteOrder,
+    repriceOrder: repriceOrder,
     openAssignModal: openAssignModal,
     doAssignDriver: doAssignDriver,
     viewDriverDetail: viewDriverDetail,

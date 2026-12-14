@@ -14,16 +14,27 @@
     "pages/login-phone/login-phone",
     "pages/register-phone/register-phone",
     "pages/role-switch/role-switch",
+    "pages/profile-setup/profile-setup",
     "pages/cards/cards",
     "pages/cards-detail/cards-detail",
     "pages/payment-pay/payment-pay",
     "pages/credit/credit",
-    "pages/mine/mine"
+    "pages/mine/mine",
+    "pages/sign/sign",
+    "pages/agreement/agreement",
+    "pages/mall/mall-home/mall-home",
+    "pages/mall/mall-detail/mall-detail",
+    "pages/mall/mall-cart/mall-cart",
+    "pages/mall/mall-order-confirm/mall-order-confirm",
+    "pages/mall/mall-orders/mall-orders",
+    "pages/mall/mall-order-detail/mall-order-detail",
+    "pages/mall/mall-address-list/mall-address-list",
+    "pages/mall/mall-address-edit/mall-address-edit"
   ],
   "window": {
     "backgroundTextStyle": "light",
     "navigationBarBackgroundColor": "#0a1628",
-    "navigationBarTitleText": "绵阳充电救援·统一版",
+    "navigationBarTitleText": "绵阳汇援充电救援",
     "navigationBarTextStyle": "white",
     "backgroundColor": "#0a1628"
   },
@@ -37,6 +48,10 @@
       {
         "pagePath": "pages/home-user/home-user",
         "text": "首页"
+      },
+      {
+        "pagePath": "pages/mall/mall-home/mall-home",
+        "text": "商城"
       },
       {
         "pagePath": "pages/order-user/order-user",

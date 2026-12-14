@@ -61,7 +61,9 @@ Page({
     canLogin: false,
     logging: false,
     // 菜单（onShow 时按角色生成）
-    menuList: []
+    menuList: [],
+    // 用户营销积分（与信用积分相互独立）
+    pointsInfo: null
   },
 
   onLoad() {
@@ -95,6 +97,7 @@ Page({
         this.loadWallet()
       } else {
         this.loadUserInfo()
+        this.loadPointsInfo()
       }
     } else {
       this.setData({
@@ -111,22 +114,58 @@ Page({
         { icon: 'order', name: '订单大厅', desc: '查看可接订单', path: 'hall' },
         { icon: 'card', name: '切换身份', desc: '切换为普通车主', path: 'switch' },
         { icon: 'phone', name: '联系客服', desc: '15228301555', path: 'phone' },
+        { icon: 'about', name: '用户服务协议', desc: '查看平台服务条款', path: 'terms' },
+        { icon: 'about', name: '隐私政策', desc: '查看个人信息保护说明', path: 'privacy' },
         { icon: 'about', name: '关于我们', desc: '绵阳24小时应急充电救援', path: 'about' }
       ]
     }
-    return [
+    const mallEnabled = Boolean(app.globalData && app.globalData.mallEnabled)
+    const userMenu = [
+      { icon: 'sign', name: '签到积分', desc: '每日签到领积分，下单抵现金', path: 'sign' },
       { icon: 'order', name: '我的订单', desc: '查看全部订单', path: 'orders' },
-      { icon: 'card', name: '服务卡', desc: '查看服务卡/次卡', path: 'cards' },
-      { icon: 'phone', name: '联系客服', desc: '15228301555', path: 'phone' },
-      { icon: 'about', name: '关于我们', desc: '绵阳24小时应急充电救援', path: 'about' }
+      { icon: 'card', name: '服务卡', desc: '查看服务卡/次卡', path: 'cards' }
     ]
+    if (mallEnabled) {
+      userMenu.push(
+        { icon: 'order', name: '商城订单', desc: '商品购买/物流/售后', path: 'mallOrders' },
+        { icon: 'card', name: '收货地址', desc: '管理商城收货地址', path: 'mallAddress' }
+      )
+    }
+    userMenu.push(
+      { icon: 'phone', name: '联系客服', desc: '15228301555', path: 'phone' },
+      { icon: 'about', name: '用户服务协议', desc: '查看平台服务条款', path: 'terms' },
+      { icon: 'about', name: '隐私政策', desc: '查看个人信息保护说明', path: 'privacy' },
+      { icon: 'about', name: '关于我们', desc: '绵阳24小时应急充电救援', path: 'about' }
+    )
+    return userMenu
+  },
+
+  openTerms() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=terms' });
+  },
+
+  openPrivacy() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' });
+  },
+
+  /**
+   * 加载签到积分状态（余额/今日是否已签/连续天数）
+   */
+  loadPointsInfo() {
+    api.points.signInfo().then(data => {
+      this.setData({ pointsInfo: data || null })
+    }).catch(err => {
+      console.error('loadPointsInfo fail', err)
+    })
   },
 
   /**
    * 加载用户信息
    */
   loadUserInfo() {
-    api.user.info().then(data => {
+    api.user.info().then(async data => {
+      // 本地存储型头像（/uploads/...）补全 host，云存储 fileID 保持原样
+      if (data && data.avatar) data.avatar = await api.resolveImageUrlForDisplay(data.avatar)
       this.setData({ userInfo: data || null })
       if (app.globalData) app.globalData.userInfo = data
     }).catch(err => {
@@ -149,10 +188,17 @@ Page({
         driverStatus: cached.status || cached.work_status || 'offline',
         driverLevel: this.buildDriverLevel(cached)
       })
+      // 异步补全头像可访问地址（不阻塞首屏）
+      if (cached.avatar) {
+        api.resolveImageUrlForDisplay(cached.avatar).then((url) => {
+          if (url && url !== this.data.driver.avatar) this.setData({ 'driver.avatar': url })
+        }).catch(() => {})
+      }
     }
-    api.driver.info().then(data => {
+    api.driver.info().then(async data => {
       const driver = (data && (data.driver || data)) || cached || null
       if (driver) {
+        if (driver.avatar) driver.avatar = await api.resolveImageUrlForDisplay(driver.avatar)
         this.setData({
           driver,
           driverStatus: driver.status || driver.work_status || this.data.driverStatus,
@@ -398,7 +444,7 @@ Page({
             api.driver.updateStatus('offline').catch(() => {})
           }
           try { app.clearLogin() } catch (e) {}
-          this.setData({ isLoggedIn: false, userInfo: null, driver: null })
+          this.setData({ isLoggedIn: false, userInfo: null, driver: null, pointsInfo: null })
           wx.showToast({ title: '已退出登录', icon: 'success' })
           setTimeout(() => this.goToLogin(), 600)
         }
@@ -442,6 +488,13 @@ Page({
   onMenuTap(e) {
     const path = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.path
     switch (path) {
+      case 'sign':
+        if (!this.data.isLoggedIn) { this.goToLogin(); return }
+        wx.navigateTo({
+          url: '/pages/sign/sign',
+          fail: () => wx.showToast({ title: '页面打开失败', icon: 'none' })
+        })
+        break
       case 'orders':
         // 用户订单页（tabBar 页）
         wx.switchTab({
@@ -463,6 +516,14 @@ Page({
           fail: () => wx.showToast({ title: '页面打开失败', icon: 'none' })
         })
         break
+      case 'mallOrders':
+        if (!this.data.isLoggedIn) { this.goToLogin(); return }
+        wx.navigateTo({ url: '/pages/mall/mall-orders/mall-orders' })
+        break
+      case 'mallAddress':
+        if (!this.data.isLoggedIn) { this.goToLogin(); return }
+        wx.navigateTo({ url: '/pages/mall/mall-address-list/mall-address-list' })
+        break
       case 'switch':
         wx.navigateTo({ url: '/pages/role-switch/role-switch' })
         break
@@ -476,6 +537,12 @@ Page({
           showCancel: false,
           confirmText: '知道了'
         })
+        break
+      case 'terms':
+        wx.navigateTo({ url: '/pages/agreement/agreement?type=terms' })
+        break
+      case 'privacy':
+        wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' })
         break
     }
   },

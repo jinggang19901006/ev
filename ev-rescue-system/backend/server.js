@@ -20,6 +20,10 @@ app.set('trust proxy', 1);
 
 // 中间件
 app.use(cors());
+// 微信支付 v3 回调必须用原始报文做 SHA256-RSA 验签：该路径先于 json 解析，保留 Buffer
+app.use('/api/payments/wechat/notify', express.raw({ type: () => true, limit: '2mb' }));
+// 商城微信支付回调同理，独立路径保留原始报文
+app.use('/api/mall/pay/wechat/notify', express.raw({ type: () => true, limit: '2mb' }));
 app.use(express.json({ limit: '12mb' }));
 app.use(express.urlencoded({ extended: true, limit: '12mb' }));
 
@@ -84,9 +88,74 @@ const configRoutes = require('./routes/config')(authMiddleware);
 const authRoutes = require('./routes/auth')(jwt, JWT_SECRET, authMiddleware);
 const cardRoutes = require('./routes/cards')(authMiddleware, adminAuthMiddleware);
 const paymentRoutes = require('./routes/payments')(authMiddleware, adminAuthMiddleware);
+const pointRoutes = require('./routes/points')(authMiddleware, adminAuthMiddleware);
+const mallRoutes = require('./routes/mall')(authMiddleware, adminAuthMiddleware, upload);
 // 智能订单调度路由（独立路由提供推荐+手动指派+权重配置查询）
 const dispatchRoutes = require('express').Router();
 const dispatch = require('./utils/order_dispatch');
+const locationPricing = require('./utils/location_pricing');
+
+// ================================================================
+// 首页地图：按视野拉取在线司机（公开接口，无需登录）
+// 只返回展示所需字段（不含手机号/车牌），距离为直线距离 + 粗算 ETA，不调用腾讯路线接口
+// ================================================================
+dispatchRoutes.get('/nearby-drivers', (req, res) => {
+  const center = locationPricing.normalizeLocation(req.query.lat, req.query.lng);
+  if (!center) return res.json({ code: 1, message: '请提供有效的地图中心坐标（lat/lng）' });
+
+  const rawRadius = req.query.radiusKm == null || req.query.radiusKm === '' ? NaN : Number(req.query.radiusKm);
+  if (req.query.radiusKm != null && req.query.radiusKm !== '' && !Number.isFinite(rawRadius)) {
+    return res.json({ code: 1, message: '半径参数无效，请输入数字（单位：公里）' });
+  }
+  const radiusKm = Number.isFinite(rawRadius) ? Math.min(30, Math.max(0.5, rawRadius)) : 6;
+
+  const rawLimit = req.query.limit == null || req.query.limit === '' ? NaN : Number(req.query.limit);
+  if (req.query.limit != null && req.query.limit !== '' && !Number.isFinite(rawLimit)) {
+    return res.json({ code: 1, message: '数量参数无效，请输入数字' });
+  }
+  const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.round(rawLimit))) : 50;
+
+  const levels = db.data.driver_levels || [];
+  const levelMap = new Map(levels.map(level => [Number(level.id), level]));
+
+  const list = (db.data.drivers || [])
+    .filter(driver =>
+      (driver.approved === 1 || driver.approved === true || String(driver.approved) === '1') &&
+      driver.status === 'online' &&
+      locationPricing.hasFreshDriverLocation(driver)
+    )
+    .map(driver => {
+      const distanceKm = locationPricing.haversineKm(driver.lat, driver.lng, center.lat, center.lng);
+      const level = levelMap.get(Number(driver.level_id));
+      return {
+        id: driver.id,
+        name: driver.name || '救援司机',
+        avatar: driver.avatar || '',
+        level_id: driver.level_id || null,
+        level_name: level ? level.name : '',
+        level_badge: level ? level.level : '',
+        accept_count_7d: Number(driver.accept_count_7d || 0),
+        lat: Number(driver.lat),
+        lng: Number(driver.lng),
+        distance_km: distanceKm === null ? null : Math.round(distanceKm * 10) / 10,
+        eta_min: distanceKm === null ? null : Math.max(3, Math.round(distanceKm * 6 + 3))
+      };
+    })
+    .filter(item => item.distance_km !== null && item.distance_km <= radiusKm)
+    .sort((a, b) => a.distance_km - b.distance_km)
+    .slice(0, limit);
+
+  res.json({
+    code: 0,
+    message: 'ok',
+    data: {
+      list,
+      total: list.length,
+      center,
+      radius_km: radiusKm
+    }
+  });
+});
 dispatchRoutes.post('/recommend', adminAuthMiddleware, async (req, res) => {
   const body = req.body || {};
   const orderId = Number(body.order_id || body.orderId || body.id);
@@ -171,6 +240,8 @@ app.use('/api/config', configRoutes);
 app.use('/api/auth', authRoutes);           // 需求1+2：统一认证+角色选择+注册/登录分离
 app.use('/api/cards', cardRoutes);         // 需求4：服务卡闭环
 app.use('/api/payments', paymentRoutes);   // 需求5：支付防逃单+押金+尾款+信用
+app.use('/api/points', pointRoutes);       // 签到积分+支付抵扣（规则后台可控）
+app.use('/api/mall', mallRoutes);           // 商城模块（商品/订单/地址/发货，mall_enabled 控制入口）
 app.use('/api/dispatch', dispatchRoutes);  // 需求3：智能派单算法+V等级字典+权重查询
 
 // 额外：静态托管管理后台（直接 http://localhost:3000/ 即可打开后台）
@@ -187,14 +258,19 @@ app.use((err, req, res, next) => {
   res.status(500).json({ code: 500, message: '服务器内部错误', error: err.message });
 });
 
-// 启动服务：云托管先恢复云数据库快照，避免以镜像内旧数据对外提供服务。
+// 启动服务：先开放 HTTP 监听，再在后台恢复云数据库快照，避免云托管健康检查因外部依赖初始化而误判。
 async function start() {
-  await db.ready();
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`救援系统后端服务已启动: http://localhost:${PORT}`);
     console.log(`API地址: http://localhost:${PORT}/api`);
     console.log('管理后台已启用，请使用已配置的管理员凭据登录');
   });
+
+  db.ready()
+    .then(() => console.log(`云数据库快照恢复完成: ${cloudbase.envId || '未启用'}`))
+    .catch(error => {
+      console.error('云数据库快照恢复失败，服务保持可用并使用当前内存数据:', error.message);
+    });
 
   const shutdown = async signal => {
     console.log(`收到 ${signal}，正在持久化业务数据`);

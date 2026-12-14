@@ -43,7 +43,8 @@
     <!-- 已登录·用户 -->
     <view class="profile-content" wx:if="{{isLoggedIn && role !== 'driver'}}">
       <view class="avatar-wrap">
-        <image class="avatar" src="{{userInfo.avatar || '/images/default-avatar.png'}}" mode="aspectFill" catchtap="stopPropagation"></image>
+        <image wx:if="{{userInfo.avatar}}" class="avatar" src="{{userInfo.avatar}}" mode="aspectFill" catchtap="stopPropagation"></image>
+        <view wx:else class="avatar avatar-default"><text class="avatar-emoji">👤</text></view>
         <view class="avatar-ring"></view>
       </view>
       <view class="user-info">
@@ -229,6 +230,24 @@
     </view>
   </view>
 
+  <!-- 用户积分卡片（仅普通用户登录后显示） -->
+  <view class="section" wx:if="{{isLoggedIn && role !== 'driver'}}">
+    <view class="points-card" bindtap="onMenuTap" data-path="sign">
+      <view class="points-card-main">
+        <text class="points-label">我的积分</text>
+        <view class="points-balance">
+          <text class="points-value">{{pointsInfo.balance || userInfo.points_balance || 0}}</text>
+          <text class="points-unit">分</text>
+        </view>
+        <text class="points-tip" wx:if="{{pointsInfo.todaySigned}}">今日已签到 · 连续 {{pointsInfo.continuousDays}} 天</text>
+        <text class="points-tip" wx:else>每日签到领积分，下单可抵现金</text>
+      </view>
+      <view class="points-action {{pointsInfo.todaySigned ? 'points-action-done' : ''}}">
+        <text>{{pointsInfo.todaySigned ? '已签到' : '去签到'}}</text>
+      </view>
+    </view>
+  </view>
+
   <!-- 菜单列表 -->
   <view class="section">
     <view class="menu-list">
@@ -249,8 +268,8 @@
 
   <!-- 底部信息 -->
   <view class="footer-info">
-    <text class="footer-title">绵阳24小时新能源应急充电救援</text>
-    <text class="footer-text">60kW直流移动充电救援 | 服务区域：绵阳及周边30公里</text>
+    <text class="footer-title">24小时新能源应急充电救援</text>
+    <text class="footer-text">60kW直流移动充电救援 | 服务区域：绵阳及周边地区</text>
     <text class="footer-text">救援电话：15228301555 | 7x24小时全年无休</text>
   </view>
 </view>
@@ -332,7 +351,7 @@
       <view class="form-item">
         <text class="form-label">头像</text>
         <button class="avatar-picker" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
-          <image class="avatar-preview" src="{{tempAvatar || '/images/default-avatar.png'}}" mode="aspectFill" wx:if="{{tempAvatar}}"></image>
+          <image class="avatar-preview" src="{{tempAvatar}}" mode="aspectFill" wx:if="{{tempAvatar}}"></image>
           <view class="avatar-placeholder" wx:if="{{!tempAvatar}}">
             <text>点击选择</text>
           </view>
@@ -383,7 +402,7 @@
 
     <!-- 隐私协议 -->
     <view class="login-privacy">
-      <text>登录即表示同意《用户协议》和《隐私政策》</text>
+      <text>登录即表示同意</text><text class="login-link" catchtap="openTerms">《用户协议》</text><text>和</text><text class="login-link" catchtap="openPrivacy">《隐私政策》</text>
     </view>
   </view>
 </view>

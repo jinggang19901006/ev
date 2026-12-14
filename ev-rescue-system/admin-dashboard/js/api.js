@@ -212,6 +212,10 @@ const API = {
     });
   },
 
+  repricingOrder(id) {
+    return request(`/admin/orders/${id}/repricing`, { method: 'POST' });
+  },
+
   /* ===== 司机管理增强 ===== */
   editDriver(id, data) {
     return request(`/admin/drivers/${id}/edit`, {
@@ -346,5 +350,89 @@ const API = {
       method: 'POST',
       body: JSON.stringify(data)
     });
+  },
+
+  /* ===== 签到积分运营（/api/points/admin/*）===== */
+  pointsOverview() {
+    return request('/points/admin/overview');
+  },
+  pointsAccounts(params = {}) {
+    const pairs = [];
+    Object.keys(params).forEach(k => {
+      const v = params[k];
+      if (v === undefined || v === null || v === '') return;
+      pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
+    });
+    const qs = pairs.join('&');
+    return request(`/points/admin/accounts${qs ? '?' + qs : ''}`);
+  },
+  pointsRecords(params = {}) {
+    const pairs = [];
+    Object.keys(params).forEach(k => {
+      const v = params[k];
+      if (v === undefined || v === null || v === '' || v === 'all') return;
+      pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
+    });
+    const qs = pairs.join('&');
+    return request(`/points/admin/records${qs ? '?' + qs : ''}`);
+  },
+  pointsAdjust(data) {
+    return request('/points/admin/adjust', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  /* ===== 商城模块（/api/mall/admin/*）===== */
+  mallStats() {
+    return request('/mall/admin/stats');
+  },
+  mallProducts(params = {}) {
+    const pairs = [];
+    Object.keys(params).forEach(k => {
+      const v = params[k];
+      if (v === undefined || v === null || v === '') return;
+      pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
+    });
+    const qs = pairs.join('&');
+    return request(`/mall/admin/products${qs ? '?' + qs : ''}`);
+  },
+  mallCreateProduct(data) {
+    return request('/mall/admin/products', { method: 'POST', body: JSON.stringify(data) });
+  },
+  mallUpdateProduct(id, data) {
+    return request(`/mall/admin/products/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  },
+  mallSetProductStatus(id, status) {
+    return request(`/mall/admin/products/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+  },
+  mallDeleteProduct(id) {
+    return request(`/mall/admin/products/${id}`, { method: 'DELETE' });
+  },
+  mallUploadImage(file) {
+    const form = new FormData();
+    form.append('photo', file);
+    return fetch(`${API_BASE}/mall/admin/upload`, {
+      method: 'POST',
+      headers: { Authorization: TokenManager.get() ? `Bearer ${TokenManager.get()}` : '' },
+      body: form
+    }).then(async r => {
+      const body = await r.json();
+      if (body.code !== 0) throw new Error(body.message || '上传失败');
+      return body.data;
+    });
+  },
+  mallOrders(params = {}) {
+    const pairs = [];
+    Object.keys(params).forEach(k => {
+      const v = params[k];
+      if (v === undefined || v === null || v === '' || v === 'all') return;
+      pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
+    });
+    const qs = pairs.join('&');
+    return request(`/mall/admin/orders${qs ? '?' + qs : ''}`);
+  },
+  mallShipOrder(id, data) {
+    return request(`/mall/admin/orders/${id}/ship`, { method: 'POST', body: JSON.stringify(data) });
   }
 };

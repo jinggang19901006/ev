@@ -1,0 +1,19 @@
+<!-- pages/agreement/agreement.wxml — 用户服务协议 / 隐私政策（type=terms|privacy） -->
+<view class="agreement-page">
+  <view style="height: {{statusBarHeight}}px;"></view>
+
+  <view class="doc-card">
+    <view class="doc-title">{{doc.title}}</view>
+    <view class="doc-meta">{{doc.version}}　{{doc.updated}}</view>
+    <view class="doc-intro">{{doc.intro}}</view>
+
+    <block wx:for="{{doc.sections}}" wx:key="h">
+      <view class="doc-section">
+        <view class="doc-h">{{item.h}}</view>
+        <view class="doc-p" wx:for="{{item.ps}}" wx:for-item="p" wx:key="*this">{{p}}</view>
+      </view>
+    </block>
+
+    <view class="doc-footer">— 本文档结束 —</view>
+  </view>
+</view>

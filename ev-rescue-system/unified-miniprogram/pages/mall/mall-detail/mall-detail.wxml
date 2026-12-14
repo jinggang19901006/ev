@@ -1,0 +1,54 @@
+<!-- pages/mall/mall-detail/mall-detail.wxml -->
+<view wx:if="{{product}}" class="detail-page">
+  <swiper class="banner" indicator-dots autoplay circular indicator-color="rgba(255,255,255,0.4)" indicator-active-color="#00d4ff">
+    <swiper-item wx:for="{{product.imageUrls}}" wx:key="*this">
+      <image class="banner-img" src="{{item}}" mode="aspectFill" bindtap="previewImage" data-url="{{item}}" />
+    </swiper-item>
+  </swiper>
+
+  <view class="info-card">
+    <view class="price-line">
+      <text class="price">¥{{product.priceText}}</text>
+      <text wx:if="{{product.original_price > product.price}}" class="origin-price">¥{{product.originText}}</text>
+      <text class="sales">已售 {{product.sales || 0}} 件</text>
+    </view>
+    <view class="name">{{product.name}}</view>
+    <view wx:if="{{product.description}}" class="desc">{{product.description}}</view>
+    <view class="meta-row">
+      <text class="meta-item">库存 {{product.stock}} 件</text>
+      <text wx:if="{{product.category}}" class="meta-item">分类：{{product.category}}</text>
+      <text class="meta-item">运费 ¥{{product.freightText}}</text>
+    </view>
+  </view>
+
+  <view class="detail-card">
+    <view class="card-title">商品详情</view>
+    <rich-text wx:if="{{product.detailHtml}}" class="rich-detail" nodes="{{product.detailHtml}}"></rich-text>
+    <view wx:else class="rich-detail empty">暂无详细介绍</view>
+  </view>
+
+  <view class="bottom-bar">
+    <view class="bar-icon" bindtap="goCart">
+      <text class="bar-icon-text">🛒</text>
+      <view wx:if="{{cartCount > 0}}" class="bar-badge">{{cartCount > 99 ? '99+' : cartCount}}</view>
+      <text class="bar-label">购物车</text>
+    </view>
+    <view class="bar-icon" bindtap="goOrders">
+      <text class="bar-icon-text">📋</text>
+      <text class="bar-label">订单</text>
+    </view>
+    <view class="qty-stepper">
+      <view class="step-btn {{quantity <= 1 ? 'disabled' : ''}}" bindtap="onMinus">−</view>
+      <view class="step-val">{{quantity}}</view>
+      <view class="step-btn {{quantity >= product.stock ? 'disabled' : ''}}" bindtap="onPlus">＋</view>
+    </view>
+    <button class="btn-add" bindtap="onAddCart" disabled="{{product.stock <= 0}}">加入购物车</button>
+    <button class="btn-buy" bindtap="onBuyNow" disabled="{{product.stock <= 0}}">立即购买</button>
+  </view>
+</view>
+
+<view wx:elif="{{!loading}}" class="fallback">
+  <view class="fallback-icon">😕</view>
+  <view class="fallback-text">商品不存在或已下架</view>
+  <button class="btn-back" bindtap="goBack">返回商城</button>
+</view>

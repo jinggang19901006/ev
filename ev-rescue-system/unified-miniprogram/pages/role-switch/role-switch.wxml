@@ -9,7 +9,14 @@
           <text wx:if="{{!roles.includes('user')}}" class="tag off">未开通</text></view>
         <view class="desc">呼叫救援、管理订单、支付评价</view>
       </view>
-      <view wx:if="{{!roles.includes('user')}}" class="btn-mini" catchtap="addRole" data-role="user">去开通</view>
+      <button
+        wx:if="{{!roles.includes('user')}}"
+        class="btn-mini"
+        open-type="getPhoneNumber"
+        data-role="user"
+        catchtap="stopProp"
+        bindgetphonenumber="onAddRolePhone"
+      >去开通</button>
     </view>
 
     <view class="item {{currentRole==='driver' ? 'on' : ''}}" bindtap="switchTo" data-role="driver">
@@ -20,7 +27,14 @@
           <text wx:if="{{!roles.includes('driver')}}" class="tag off">未开通</text></view>
         <view class="desc">接单赚收入、查看提现、服务等级</view>
       </view>
-      <view wx:if="{{!roles.includes('driver')}}" class="btn-mini" catchtap="addRole" data-role="driver">去开通</view>
+      <button
+        wx:if="{{!roles.includes('driver')}}"
+        class="btn-mini"
+        open-type="getPhoneNumber"
+        data-role="driver"
+        catchtap="stopProp"
+        bindgetphonenumber="onAddRolePhone"
+      >去开通</button>
     </view>
   </view>
   <view wx:if="{{loading}}" class="loading">切换中…</view>

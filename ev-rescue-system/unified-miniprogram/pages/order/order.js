@@ -22,6 +22,7 @@ Page({
     pickupAddress: '',
     pickupLat: 0,
     pickupLng: 0,
+    pickupMarkers: [],
     pickupDescription: '',
     distanceKm: 0,
     distanceAvailable: false,
@@ -30,14 +31,32 @@ Page({
     estimate: null,
     isNight: false,
     submitting: false,
-    isLoggedIn: false
+    isLoggedIn: false,
+    // 救援类型：road 道路救援 / highway 高速救援（由首页地图入口带入）
+    rescueType: 'road',
+    rescueTypeText: '道路救援',
+    // 指定司机：由首页地图点选司机带入，该单不走平台派单
+    designatedDriverId: null,
+    designatedDriverName: '',
+    designatedDriverDistance: '',
+    designatedDriverEta: ''
   },
 
-  onLoad() {
+  onLoad(options) {
+    const opts = options || {}
+    const rescueType = opts.rescueType === 'highway' ? 'highway' : 'road'
+    const rawDriverId = opts.driverId ? Number(opts.driverId) : 0
+    const designatedDriverId = Number.isFinite(rawDriverId) && rawDriverId > 0 ? rawDriverId : null
     this.setData({
       statusBarHeight: (app.globalData && app.globalData.statusBarHeight) || 20,
       isLoggedIn: !!(app.globalData && app.globalData.token) ||
-        !!(wx.getStorageSync('uni_token') || wx.getStorageSync('token'))
+        !!(wx.getStorageSync('uni_token') || wx.getStorageSync('token')),
+      rescueType,
+      rescueTypeText: rescueType === 'highway' ? '高速救援' : '道路救援',
+      designatedDriverId,
+      designatedDriverName: designatedDriverId ? decodeURIComponent(opts.driverName || '') : '',
+      designatedDriverDistance: designatedDriverId ? decodeURIComponent(opts.driverDistance || '') : '',
+      designatedDriverEta: designatedDriverId ? decodeURIComponent(opts.driverEta || '') : ''
     })
     this.checkNightTime()
     this.selectVehicleType(0)
@@ -92,13 +111,38 @@ Page({
         this.setData({
           pickupAddress: res.address || res.name,
           pickupLat: res.latitude,
-          pickupLng: res.longitude
+          pickupLng: res.longitude,
+          pickupMarkers: [{
+            id: 1,
+            latitude: res.latitude,
+            longitude: res.longitude,
+            width: 32,
+            height: 32,
+            callout: { content: '救援位置', color: '#ffffff', bgColor: '#ff8a00', padding: 8, borderRadius: 8, display: 'ALWAYS' }
+          }]
         })
         this.estimatePrice()
       },
       fail: (err) => {
         console.log('取消选择地址或获取失败', err)
       }
+    })
+  },
+
+  // 点击地图预览：拉起微信原生地图全屏页，可直接导航
+  openPickupMap() {
+    const { pickupLat, pickupLng, pickupAddress } = this.data
+    if (!pickupLat || !pickupLng) {
+      wx.showToast({ title: '请先选择救援位置', icon: 'none' })
+      return
+    }
+    wx.openLocation({
+      latitude: pickupLat,
+      longitude: pickupLng,
+      name: '救援位置',
+      address: pickupAddress || '',
+      scale: 16,
+      fail: () => wx.showToast({ title: '地图打开失败，请检查定位权限', icon: 'none' })
     })
   },
 
@@ -132,7 +176,12 @@ Page({
       pickupLng: this.data.pickupLng,
       extra_fee: this.data.extraFee || 0,
       extraFee: this.data.extraFee || 0,
-      is_night: this.data.isNight ? 1 : 0
+      is_night: this.data.isNight ? 1 : 0,
+      rescue_type: this.data.rescueType,
+      rescueType: this.data.rescueType,
+      // 指定司机：后端按该司机位置算价，支付押金后直接派给他
+      driver_id: this.data.designatedDriverId || null,
+      driverId: this.data.designatedDriverId || null
     }
 
     try {
@@ -167,6 +216,9 @@ Page({
           : (result.extraFee != null ? Number(result.extraFee) : (this.data.extraFee || 0))
         const baseDist = result.base_distance_km != null ? Number(result.base_distance_km) : 5
         const extraPer = result.extra_per_km != null ? Number(result.extra_per_km) : 10
+        // 电量计价展示：基础补电量含在基础价内，超出按 extra_kwh_price 元/度（完单按实际补电量结算）
+        const baseKwh = result.base_kwh != null ? Number(result.base_kwh) : 5
+        const extraKwhPrice = result.extra_kwh_price != null ? Number(result.extra_kwh_price) : 0
 
         this.setData({
           distanceKm: Number(result.distance_km || 0),
@@ -179,7 +231,9 @@ Page({
             totalPrice: Math.round(total * 100) / 100,
             isNight: this.data.isNight ? 1 : 0,
             baseDistance: baseDist,
-            extraPerKm: extraPer
+            extraPerKm: extraPer,
+            baseKwh,
+            extraKwhPrice
           }
         })
         return
@@ -217,7 +271,9 @@ Page({
           totalPrice: Math.round(totalPrice * 100) / 100,
           isNight: this.data.isNight ? 1 : 0,
           baseDistance,
-          extraPerKm
+          extraPerKm,
+          baseKwh: 5,
+          extraKwhPrice: 0
         }
       })
     }
@@ -265,7 +321,11 @@ Page({
       pickupDescription: this.data.pickupDescription,
       extra_fee: this.data.extraFee || 0,
       extraFee: this.data.extraFee || 0,
-      is_night: this.data.isNight ? 1 : 0
+      is_night: this.data.isNight ? 1 : 0,
+      rescue_type: this.data.rescueType,
+      rescueType: this.data.rescueType,
+      driver_id: this.data.designatedDriverId || null,
+      driverId: this.data.designatedDriverId || null
     }
 
     try {

@@ -1,0 +1,43 @@
+<!-- pages/mall/mall-cart/mall-cart.wxml -->
+<view class="cart-page">
+  <view wx:if="{{items.length === 0}}" class="empty">
+    <view class="empty-icon">🛒</view>
+    <view class="empty-text">购物车还是空的</view>
+    <button class="btn-primary" bindtap="goMall">去逛逛</button>
+  </view>
+
+  <block wx:else>
+    <view class="cart-list">
+      <view class="cart-item" wx:for="{{items}}" wx:key="product_id">
+        <view class="check {{item.selected ? 'on' : ''}}" data-id="{{item.product_id}}" bindtap="onToggle">
+          <text wx:if="{{item.selected}}">✓</text>
+        </view>
+        <image class="item-img" src="{{item.coverUrl}}" mode="aspectFill" data-id="{{item.product_id}}" bindtap="goDetail" />
+        <view class="item-body">
+          <view class="item-name" data-id="{{item.product_id}}" bindtap="goDetail">{{item.name}}</view>
+          <view class="item-bottom">
+            <text class="item-price">¥{{item.priceText}}</text>
+            <view class="stepper">
+              <view class="step {{item.quantity <= 1 ? 'disabled' : ''}}" data-id="{{item.product_id}}" data-delta="-1" bindtap="onStep">−</view>
+              <view class="step-val">{{item.quantity}}</view>
+              <view class="step {{item.quantity >= item.stock ? 'disabled' : ''}}" data-id="{{item.product_id}}" data-delta="1" bindtap="onStep">＋</view>
+            </view>
+          </view>
+        </view>
+        <view class="item-del" data-id="{{item.product_id}}" bindtap="onRemove">删除</view>
+      </view>
+    </view>
+
+    <view class="settle-bar">
+      <view class="check {{allSelected ? 'on' : ''}}" bindtap="onToggleAll">
+        <text wx:if="{{allSelected}}">✓</text>
+      </view>
+      <text class="select-all">全选</text>
+      <view class="total-box">
+        <text class="total-label">合计：</text>
+        <text class="total-price">¥{{totalText}}</text>
+      </view>
+      <button class="btn-settle" bindtap="onSettle" disabled="{{selectedCount === 0}}">结算({{selectedCount}})</button>
+    </view>
+  </block>
+</view>

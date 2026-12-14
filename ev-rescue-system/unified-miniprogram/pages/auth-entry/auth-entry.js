@@ -1,126 +1,112 @@
 // pages/auth-entry/auth-entry.js
-// 需求1：用户+司机二合一入口，登录时选择身份
-// 需求2：根据账号存在性 → 走老用户登录(login-phone) 或 新用户注册(register-phone)
+// 统一登录入口（微信手机号一键登录/注册，无需短信验证码）：
+// 1. 选择身份（普通车主 / 救援司机）→ 2. 勾选协议 → 3. 点微信手机号按钮，选号即登录/自动注册
+// 已登录用户冷启动：本地会话经 /auth/me 验活后无感进入首页；仅「我的」页手动退出才会清退
 const api = require('../../utils/api.js');
 
 Page({
   data: {
     loading: false,
-    // 预填(由 wx.login 回调后写入)
-    wxCode: '',
-    // 记住上次登录的手机号/角色
-    lastPhone: '',
-    lastRole: '',
-    // 账号探测结果：check-account 返回
-    checked: null,   // { exists, roles, suggestNext }
-    inputPhone: '',
-    roleSelected: '', // 'user' | 'driver' ，UI选中态
-    // 状态栏高度（老 driver login WXML 顶部占位使用）
+    // 记住上次选择的角色并默认选中
+    roleSelected: '', // 'user' | 'driver'
+    // 协议勾选（默认勾选，保证流程简单；取消勾选则按钮拦截）
+    agreed: true,
+    // 状态栏高度
     statusBarHeight: 20,
-    // 手机号错误提示（复用老 login.error-text 渲染）
-    phoneError: ''
+    // 启动会话校验中：true 时只展示启动态，避免入口页一闪而过
+    sessionChecking: true
   },
 
   onLoad() {
     const app = getApp();
     const statusBarHeight = (app.globalData && app.globalData.statusBarHeight) || 20;
-    // 取出上次记住的手机号/角色
+    let savedRole = '';
     try {
-      const account = wx.getStorageSync('uni_account') || {};
-      const savedPhone = account.phone || '';
-      const savedRole = wx.getStorageSync('uni_role') || '';
-      this.setData({
-        statusBarHeight,
-        lastPhone: savedPhone,
-        inputPhone: savedPhone,   // 修复：同时赋给 inputPhone，避免显示了 lastPhone 但实际点下一步时取空
-        lastRole: savedRole,
-        roleSelected: savedRole || '' // 记住上次选的角色（普通车主/救援司机），不用每次重选
-      });
-    } catch (e) {
-      this.setData({ statusBarHeight });
-    }
-    // 预取 wx.login code
-    wx.login({
-      success: (r) => r && r.code && this.setData({ wxCode: r.code })
-    });
-  },
-
-  onInputPhone(e) {
-    this.setData({ inputPhone: e.detail.value, checked: null, phoneError: '' });
-  },
-
-  pickRole(e) {
-    this.setData({ roleSelected: e.currentTarget.dataset.role });
+      savedRole = wx.getStorageSync('uni_role') || '';
+    } catch (e) { /* ignore */ }
+    this.setData({ statusBarHeight, roleSelected: savedRole || '' });
+    this.bootstrapSession();
   },
 
   /**
-   * 身份 2 选 1 radio-group change 事件（WXML 新增绑定 pickRoleRadio）
-   * 与 pickRole 并存兼容：tap 角色卡可走 bindtap，radio 圆点可走 bindchange；二者效果一致
+   * 启动会话恢复（登录态持久化的核心）：
+   * 1. 本地无 token/role → 直接展示身份选择页
+   * 2. 本地有会话 → 静默调用 /auth/me 服务端验活：
+   *    - 有效：reLaunch 进对应角色首页，用户无感知
+   *    - 明确失效(401)：request 层已清退，展示身份选择页
+   *    - 网络异常：保守保留本地会话并乐观进首页，后续业务请求若遇 401 会统一清退
    */
-  pickRoleRadio(e) {
-    const role = (e && e.detail && e.detail.value) || '';
-    if (role) {
-      this.setData({ roleSelected: role });
+  async bootstrapSession() {
+    const app = getApp();
+    if (!app.isLoggedIn()) {
+      this.setData({ sessionChecking: false });
+      return;
     }
-  },
-
-  // 点击手机号继续：探测账号 → 跳转到登录 or 注册
-  async onTapNextPhone() {
-    // 双兜底：优先 inputPhone（用户手动输入），其次 lastPhone（Storage 记住的）
-    const phone = ((this.data.inputPhone || this.data.lastPhone) || '').trim();
-    if (!/^1[3-9]\d{9}$/.test(phone)) {
-      this.setData({ phoneError: '请输入正确的手机号' });
-      return wx.showToast({ title: '请输入正确的手机号', icon: 'none' });
-    }
-    if (!this.data.roleSelected) {
-      return wx.showToast({ title: '请选择使用身份', icon: 'none' });
-    }
-    this.setData({ loading: true, phoneError: '' });
     try {
-      const result = await api.checkAccount({ phone });
-      this.setData({ checked: result });
-      // 存在该手机号 + 已选中角色已开通 → 登录页；不存在 or 角色没开通 → 注册页
-      const hasRole = (result.roles || []).includes(this.data.roleSelected);
-      const target = result.exists && hasRole ? 'login' : 'register';
-      const url =
-        target === 'login'
-          ? `/pages/login-phone/login-phone?phone=${phone}&role=${this.data.roleSelected}`
-          : `/pages/register-phone/register-phone?phone=${phone}&role=${this.data.roleSelected}&suggestNext=${result.suggestNext || ''}`;
-      wx.navigateTo({ url });
+      const me = await api.authMe({ silent: true, showLoading: false });
+      app.globalData.roles = (me && me.roles) || app.globalData.roles || [];
+      const role = app.globalData.currentRole;
+      this.setData({ sessionChecking: false });
+      this._toHome(role);
     } catch (e) {
-      wx.showToast({ title: e.message || '网络异常', icon: 'none' });
-    } finally {
-      this.setData({ loading: false });
+      if (e && e.authExpired) {
+        // 服务端明确拒绝：清退已在 request 层完成，停留在入口页
+        this.setData({ sessionChecking: false, roleSelected: '' });
+      } else {
+        // 网络/冷启动类异常：乐观放行，保留登录态，避免弱网下强制重复登录
+        const role = app.globalData.currentRole;
+        this.setData({ sessionChecking: false });
+        this._toHome(role);
+      }
     }
   },
 
-  // 微信一键登录：如果该openid已绑定 → 直接进总览；没绑定 → 跳转到注册页(wx_code带上)
-  async onTapWxLogin() {
+  pickRole(e) {
+    const role = e.currentTarget.dataset.role;
+    if (role) this.setData({ roleSelected: role });
+    try { wx.setStorageSync('uni_role', role); } catch (err) { /* ignore */ }
+  },
+
+  toggleAgree() {
+    this.setData({ agreed: !this.data.agreed });
+  },
+
+  openTerms() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=terms' });
+  },
+
+  openPrivacy() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' });
+  },
+
+  /**
+   * 微信手机号一键登录/注册
+   * 触发源：<button open-type="getPhoneNumber" bindgetphonenumber>
+   * e.detail.code 为手机号授权码，由后端调微信 getuserphonenumber 换取真实手机号
+   */
+  async onGetPhoneNumber(e) {
+    const detail = e.detail || {};
+    if (detail.errMsg !== 'getPhoneNumber:ok' || !detail.code) {
+      return wx.showToast({ title: '已取消手机号授权', icon: 'none' });
+    }
     if (!this.data.roleSelected) {
       return wx.showToast({ title: '请先选择使用身份', icon: 'none' });
     }
+    if (!this.data.agreed) {
+      return wx.showToast({ title: '请先阅读并勾选协议', icon: 'none' });
+    }
+    if (this.data.loading) return;
     this.setData({ loading: true });
     try {
-      const code = this.data.wxCode;
-      if (!code) return wx.showToast({ title: '微信登录初始化中，请重试', icon: 'none' });
-      const check = await api.checkAccount({ wx_code: code });
-      if (!check.exists) {
-        // 未注册 → 跳注册，带 wx_code(不用再输验证码？MVP要求还是验证手机号+验证码更真实，所以跳到注册)
-        wx.navigateTo({
-          url: `/pages/register-phone/register-phone?role=${this.data.roleSelected}&wx_code=${code}`
-        });
-        return;
-      }
-      // 已存在
-      const hasRole = (check.roles || []).includes(this.data.roleSelected);
-      if (!hasRole) {
-        // openid已绑手机，但缺少所选角色 → 让用户在注册页开通新角色（复用同一手机号）
-        wx.navigateTo({
-          url: `/pages/register-phone/register-phone?role=${this.data.roleSelected}&phone=${check.phone || ''}&wx_code=${code}&open_only=1`
-        });
-        return;
-      }
-      const login = await api.loginByWx(code, this.data.roleSelected);
+      // 每次点击实时取 wx.login code，避免预取 code 过期/被消费
+      const loginCode = await new Promise((resolve) => {
+        wx.login({ success: (r) => resolve(r && r.code ? r.code : ''), fail: () => resolve('') });
+      });
+      const login = await api.loginByPhone({
+        phoneCode: detail.code,
+        loginCode,
+        role: this.data.roleSelected
+      });
       getApp().saveLogin({
         token: login.token,
         role: login.role,
@@ -128,9 +114,26 @@ Page({
         profile: login.profile
       });
       await getApp().refreshMe();
-      this._toHome(login.role);
-    } catch (e) {
-      wx.showToast({ title: e.message || '登录失败', icon: 'none' });
+      if (login.driver_need_approve) {
+        wx.showToast({ title: '提交成功，等待后台审核', icon: 'none', duration: 1800 });
+      } else {
+        wx.showToast({ title: login.is_new_account ? '注册成功' : '登录成功', icon: 'success' });
+      }
+      // 新注册用户：进入独立的头像昵称完善页（可跳过）；老用户直接回首页
+      const delay = login.driver_need_approve ? 1500 : 500;
+      setTimeout(() => {
+        if (login.is_new_account) {
+          wx.reLaunch({
+            url: '/pages/profile-setup/profile-setup?role=' + login.role +
+              (login.driver_need_approve ? '&approve=1' : '')
+          });
+        } else {
+          this._toHome(login.role);
+        }
+      }, delay);
+    } catch (err) {
+      // request 层已统一 Toast，这里兜底
+      if (err && err.message) wx.showToast({ title: err.message, icon: 'none' });
     } finally {
       this.setData({ loading: false });
     }
@@ -143,8 +146,7 @@ Page({
   },
 
   _toHome(role) {
-    // 【正确做法：reLaunch 清空栈】登录成功后身份选择页应该被"消耗掉"，
-    // 首页（呼叫救援/接单大厅）作为根页，不应该点返回键还能退回到登录页。
+    // reLaunch 清空栈：首页作为根页，返回键不会退回登录页
     wx.reLaunch({
       url: role === 'driver' ? '/pages/home-driver/home-driver' : '/pages/home-user/home-user'
     });

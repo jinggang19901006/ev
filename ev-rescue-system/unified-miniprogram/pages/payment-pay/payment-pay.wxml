@@ -31,6 +31,13 @@
     <view class="sect">
       <view class="sect-title">金额明细</view>
       <view class="kv"><text>救援总金额</text><text class="muted">¥{{summary.order.total_amount}}</text></view>
+      <view class="kv" wx:if="{{summary.order.base_kwh > 0}}">
+        <text>基础补电量(含在基础价内)</text><text>{{summary.order.base_kwh}} 度</text>
+      </view>
+      <view class="kv" wx:if="{{summary.order.kwh_fee > 0}}">
+        <text>超电量费(实际补{{summary.order.charging_kwh}}度)</text>
+        <text class="warn2">¥{{summary.order.kwh_fee}}</text>
+      </view>
       <view class="kv"><text>押金 ({{summary.deposit_ratio * 100}}%，最低¥{{summary.deposit_min}})</text><text class="warn2">-¥{{summary.deposit_amount}}</text></view>
 
       <block wx:if="{{stage==='final'}}">
@@ -43,7 +50,11 @@
             </view>
           </block>
         </block>
-        <view class="kv total"><text>本次应付尾款</text><text class="big">¥{{summary.final_pay_amount}}</text></view>
+        <view class="kv" wx:if="{{usePoints && pointsDeductAmount !== '0.00'}}">
+          <text>积分抵扣({{pointsQuote.usePoints}}分)</text>
+          <text class="ok">-¥{{pointsDeductAmount}}</text>
+        </view>
+        <view class="kv total"><text>本次应付尾款</text><text class="big">¥{{displayFinalAmount}}</text></view>
       </block>
       <block wx:else>
         <view class="kv total"><text>本次应付押金</text><text class="big">¥{{summary.deposit_amount}}</text></view>
@@ -72,6 +83,24 @@
           <text>使用服务卡抵扣尾款</text>
           <view class="sw {{useCoupon ? 'on':''}}"><view class="pt"></view></view>
         </view>
+      </view>
+    </block>
+
+    <!-- 积分抵扣（仅尾款阶段，服务端试算，余额不足时不展示） -->
+    <block wx:if="{{stage==='final' && pointsQuote && pointsQuote.enabled && pointsQuote.usePoints > 0}}">
+      <view class="sect points-sect">
+        <view class="sect-title">积分抵扣</view>
+        <view class="points-summary">
+          <view class="points-summary-main">
+            <text class="points-summary-balance">可用积分 {{pointsQuote.balance}} 分</text>
+            <text class="points-summary-meta">本单最多可抵 ¥{{pointsQuote.maxDeductAmount}}（{{pointsQuote.rate}}积分抵1元）</text>
+            <text class="points-summary-meta">预计使用 {{pointsQuote.usePoints}} 分，抵扣 ¥{{pointsQuote.deductAmount}}</text>
+          </view>
+          <view class="switch-row points-switch" bindtap="togglePoints">
+            <view class="sw {{usePoints ? 'on' : ''}}"><view class="pt"></view></view>
+          </view>
+        </view>
+        <view class="points-note">积分抵扣与服务卡可同时使用，实际可抵金额以支付时服务端计算为准；若订单发生退款，已用积分将原路返还。</view>
       </view>
     </block>
 
@@ -144,7 +173,7 @@
       <button class="btn primary" loading="{{paying}}" bindtap="{{stage === 'deposit' ? 'payDeposit' : 'payFinal'}}">
         {{stage==='deposit' ? '确认支付押金' : '确认服务并支付尾款'}}
       </button>
-      <view class="hint">开发环境：点击即 mock 支付；上线切微信支付/支付宝需配置商户号。逃单将影响信用并扣30积分。</view>
+      <view class="hint">点击后调起微信支付，押金/尾款由微信安全通道完成扣款；逾期未支付将影响信用积分。</view>
     </view>
   </block>
 </view>

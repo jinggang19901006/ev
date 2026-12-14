@@ -1,0 +1,57 @@
+<!-- pages/profile-setup/profile-setup.wxml
+     新用户注册成功后的独立资料完善页（二段式第二步，可跳过）
+     微信合规：头像 chooseAvatar、昵称 input type="nickname"，均由用户主动点击触发 -->
+<view class="setup-page">
+  <view style="height: {{statusBarHeight}}px;"></view>
+
+  <view class="bg-decoration">
+    <view class="bg-circle bg-circle-1"></view>
+    <view class="bg-circle bg-circle-2"></view>
+  </view>
+
+  <view class="setup-body">
+    <view class="title">设置头像和昵称</view>
+    <view class="subtitle">使用微信头像昵称，一步完成（可稍后在「我的」中修改）</view>
+
+    <!-- 头像：chooseAvatar 声明式按钮，回调给本地临时路径 -->
+    <button class="avatar-btn" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar" hover-class="avatar-btn-hover">
+      <image wx:if="{{tempAvatar}}" class="avatar-img" src="{{tempAvatar}}" mode="aspectFill"></image>
+      <view wx:else class="avatar-empty">
+        <text class="avatar-emoji">😊</text>
+      </view>
+      <view class="camera-badge">📷</view>
+    </button>
+    <view class="avatar-tip">点击选择微信头像</view>
+
+    <!-- 昵称：type="nickname" 聚焦时键盘上方可一键填充微信昵称 -->
+    <view class="field">
+      <view class="field-label">昵称</view>
+      <input
+        class="nickname-input"
+        type="nickname"
+        placeholder="点击使用微信昵称"
+        placeholder-class="nickname-ph"
+        value="{{nickname}}"
+        bindinput="onNicknameInput"
+        maxlength="20"
+      />
+    </view>
+
+    <button
+      class="save-btn {{saving ? 'btn-disabled' : ''}}"
+      bindtap="onSave"
+      disabled="{{saving}}"
+      hover-class="save-btn-hover"
+    >
+      <block wx:if="{{saving}}">
+        <view class="btn-spinner"></view>
+        <text>保存中...</text>
+      </block>
+      <block wx:else>
+        <text>完成</text>
+      </block>
+    </button>
+
+    <view class="skip-link" bindtap="onSkip">暂不设置，先逛逛 ›</view>
+  </view>
+</view>

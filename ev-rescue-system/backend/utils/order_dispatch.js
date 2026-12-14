@@ -201,7 +201,7 @@ async function rankDriversForOrder(order, opts = {}) {
       { accuracy: candidate.driver.location_accuracy }
     )
   })));
-  const candidates = settled
+  let candidates = settled
     .filter(item => item.status === 'fulfilled')
     .map(item => item.value)
     .filter(candidate => candidate.route.distanceKm <= settings.maxDistanceKm)
@@ -209,8 +209,19 @@ async function rankDriversForOrder(order, opts = {}) {
 
   if (!candidates.length) {
     const failure = settled.find(item => item.status === 'rejected');
-    if (failure) throw failure.reason;
-    return [];
+    if (!failure) return [];
+    // 算路整体不可用（配额用尽/网络异常）：按直线距离粗排，保证仍有司机可派；
+    // 该单会在指派环节被标记 pricing_pending，由后台复核重算真实驾车距离
+    candidates = preliminary
+      .filter(candidate => Number.isFinite(candidate.straightLineKm))
+      .slice(0, settings.maxCandidates)
+      .map(candidate => ({
+        ...candidate,
+        distance: candidate.straightLineKm,
+        route: null,
+        routeUnavailable: true
+      }));
+    if (!candidates.length) return [];
   }
 
   const finiteDistances = candidates.map(item => item.distance).filter(Number.isFinite);
@@ -247,8 +258,9 @@ async function rankDriversForOrder(order, opts = {}) {
       avatar: driver.avatar || '',
       status: driver.status,
       distance_km: item.distance === null ? null : Number(item.distance.toFixed(2)),
-      route_duration_minutes: item.route.durationMinutes,
-      route_policy: item.route.policy,
+      distance_is_estimate: item.routeUnavailable === true ? 1 : 0,
+      route_duration_minutes: item.route ? item.route.durationMinutes : null,
+      route_policy: item.route ? item.route.policy : (item.routeUnavailable ? 'straight_line_fallback' : null),
       score: Number(score.toFixed(4)),
       level_id: driver.level_id || 1,
       level_code: level.level || 'V1',
@@ -323,7 +335,9 @@ async function assignDriver(order, driverId, opts = {}) {
     return { ok: false, message: '该司机已有进行中的订单' };
   }
   const pricingResult = await locationPricing.applyAssignedDriverPricing(order, driver);
-  if (!pricingResult.ok) return pricingResult;
+  // 定位失效等数据问题仍阻断指派；算路失败（配额/网络）不阻断，改为标记待复核
+  if (!pricingResult.ok && !pricingResult.pricingFailed) return pricingResult;
+  const pricingPending = pricingResult.ok !== true;
 
   const oldDriverId = order.driver_id;
   if (oldDriverId && Number(oldDriverId) !== Number(driver.id)) {
@@ -339,6 +353,16 @@ async function assignDriver(order, driverId, opts = {}) {
   order.dispatch_mode = manual ? 'manual' : 'auto';
   order.dispatch_status = 'assigned';
   order.dispatch_reason = opts.reason || (manual ? '管理员人工指派' : '系统按综合评分自动指派');
+  if (pricingPending) {
+    order.pricing_pending = 1;
+    order.pricing_pending_reason = String(pricingResult.message || '驾车距离计算失败').slice(0, 120);
+    order.pricing_pending_at = now;
+    order.dispatch_reason += '（驾车距离计价失败，已按预估价格指派，待后台复核）';
+  } else if (order.pricing_pending) {
+    order.pricing_pending = 0;
+    order.pricing_pending_reason = '';
+    order.pricing_pending_at = null;
+  }
   driver.status = 'busy';
   driver.last_order_at = now;
   driver.accept_count_7d = getAcceptCount7d(driver.id);
@@ -347,6 +371,7 @@ async function assignDriver(order, driverId, opts = {}) {
   order.dispatch_candidates = JSON.stringify(candidates);
   addLog(order, {
     mode: manual ? 'manual_assign' : 'auto_assign',
+    result: pricingPending ? 'success_pricing_pending' : 'success',
     candidates,
     selectedDriverId: driver.id,
     manual,
@@ -359,6 +384,14 @@ async function dispatchOrder(orderOrId, opts = {}) {
   const order = typeof orderOrId === 'object'
     ? orderOrId
     : (db.data.orders || []).find(item => Number(item.id) === Number(orderOrId));
+  // 用户下单时指定了司机：跳过平台派单算法，直接指派给该司机
+  if (order && order.designated_driver_id) {
+    const result = await assignDriver(order, order.designated_driver_id, {
+      manual: true,
+      reason: '用户下单时指定司机，跳过平台派单'
+    });
+    return { ...result, designated: true, assigned: result.ok === true };
+  }
   const settings = readSettings();
   if (!settings.enabled) return { ok: false, skipped: true, message: '自动调度已关闭' };
   const check = checkOrderDispatchable(order, settings, false);

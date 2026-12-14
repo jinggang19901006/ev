@@ -10,5 +10,15 @@
 .tag { font-size:20rpx; padding:2rpx 14rpx; border-radius:999rpx; margin-left:10rpx; background: rgba(52,211,153,0.15); color:#6ee7b7;}
 .tag.me { background: linear-gradient(90deg,#00d4ff,#3b82f6); color:#fff;}
 .tag.off { background: rgba(248,113,113,0.1); color:#fca5a5;}
-.btn-mini { font-size:24rpx; padding: 12rpx 20rpx; border-radius: 999rpx; background: rgba(0,212,255,0.18); color:#6fe1ff; }
+.btn-mini {
+  font-size:24rpx;
+  padding: 12rpx 24rpx;
+  border-radius: 999rpx;
+  background: rgba(0,212,255,0.18);
+  color:#6fe1ff;
+  line-height: 1.4;
+  margin: 0;
+  flex-shrink: 0;
+}
+.btn-mini::after { border: none; }
 .loading { text-align:center; color:#8aa0bf; margin-top: 32rpx;}

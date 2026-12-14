@@ -37,11 +37,48 @@ const request = (path, options = {}) => {
   }, options.header || {});
   options.timeout = options.timeout || 15000;
   const showLoading = options.showLoading !== false;
+  // silent：静默请求（如启动时会话验活），不弹任何 Toast，错误仍 reject 由调用方自行处理
+  const silent = options.silent === true;
   const cloudMode = Boolean(env.USE_CLOUD_CONTAINER);
   const cloudAvailable = useCloudContainer();
 
   return new Promise((resolve, reject) => {
     if (showLoading) wx.showLoading && wx.showLoading({ title: '加载中', mask: true });
+    // 云托管最小实例数为 0 时，空闲后首个请求会触发冷启动，可能超过 callContainer 15s 上限；
+    // 对幂等 GET 的超时/连接失败自动重试 1 次，重试时实例通常已就绪。POST 不重试，避免下单/支付重复提交。
+    let attempt = 0;
+    const method = String(options.method || 'GET').toUpperCase();
+    const maxRetry = (cloudMode && method === 'GET') ? 1 : 0;
+
+    const handleFail = err => {
+      const errMsg = (err && err.errMsg) || (err && err.message) || '';
+      const isColdStartLike = /timeout|callContainer:fail/i.test(String(errMsg));
+      if (cloudMode && attempt < maxRetry && isColdStartLike) {
+        attempt += 1;
+        console.warn(`[network] 云托管调用失败，第 ${attempt} 次重试:`, '/api' + path, errMsg);
+        setTimeout(runRequest, 1500);
+        return;
+      }
+      if (showLoading) wx.hideLoading && wx.hideLoading();
+      const isDevtools = !!(app && app.globalData && app.globalData.isDevtools);
+      const host = (app && app.globalData && app.globalData.apiHost) || getBaseUrl();
+      const message = cloudMode
+        ? '云托管服务连接失败，请稍后重试'
+        : (isDevtools
+          ? '无法连接本地服务，请确认后端已启动'
+          : '无法连接服务，请确认手机与电脑连接同一WiFi');
+      const target = cloudMode
+        ? `cloud://${env.CLOUD_ENV_ID}/${env.CLOUD_SERVICE}/api${path}`
+        : getBaseUrl() + path;
+      console.error('[network] request failed:', target, err);
+      if (!silent) wx.showToast && wx.showToast({ title: message, icon: 'none', duration: 3000 });
+      const error = new Error(message);
+      error.cause = err;
+      error.apiHost = host;
+      error.networkError = true;
+      reject(error);
+    };
+
     const requestOptions = {
       method: options.method || 'GET',
       data: options.data,
@@ -50,58 +87,67 @@ const request = (path, options = {}) => {
       success(res) {
         if (showLoading) wx.hideLoading && wx.hideLoading();
         const body = res.data || {};
+        // 非 JSON 响应（如旧版本缺失路由时 Express 返回的 404 HTML、网关错误页）
+        // 不能按业务报文处理，否则只会给出笼统的“请求失败”，掩盖版本未部署的真因
+        if (typeof body !== 'object' || Array.isArray(body)) {
+          const msg = `服务响应异常(HTTP ${res.statusCode})，接口可能尚未发布，请稍后重试或联系管理员`;
+          if (!silent) wx.showToast && wx.showToast({ title: msg, icon: 'none', duration: 3000 });
+          console.error('[network] non-json response:', '/api' + path, res.statusCode, String(body).slice(0, 120));
+          const error = new Error(msg);
+          error.statusCode = res.statusCode;
+          return reject(error);
+        }
         if (res.statusCode === 401 || body.code === 401) {
-          try { wx.removeStorageSync('uni_token'); } catch (e) {}
-          wx.showToast && wx.showToast({ title: '请重新登录', icon: 'none' });
-          return reject(new Error(body.message || '登录过期'));
+          // 会话失效：完整清退本地登录态（token/account/profile/role），避免死会话残留
+          if (app && typeof app.clearLogin === 'function') {
+            app.clearLogin();
+          } else {
+            try { wx.removeStorageSync('uni_token'); } catch (e) {}
+          }
+          if (!silent) wx.showToast && wx.showToast({ title: '登录状态已过期，请重新登录', icon: 'none' });
+          const authError = new Error(body.message || '登录过期');
+          authError.statusCode = 401;
+          authError.authExpired = true;
+          return reject(authError);
         }
         if (body.code !== 0) {
-          wx.showToast && wx.showToast({ title: body.message || '请求失败', icon: 'none' });
-          return reject(new Error(body.message || '请求失败'));
+          if (!silent) wx.showToast && wx.showToast({ title: body.message || '请求失败', icon: 'none' });
+          const bizError = new Error(body.message || '请求失败');
+          bizError.code = body.code;
+          // 透传后端的下一步建议（如 suggestNext:'register'），供登录页决定跳注册还是重试
+          bizError.suggestNext = body.suggestNext || '';
+          // 透传业务数据（如支付 need_bind_openid 标记），供调用方做分支处理
+          bizError.data = body.data || null;
+          return reject(bizError);
         }
         resolve(body.data);
       },
-      fail(err) {
-        if (showLoading) wx.hideLoading && wx.hideLoading();
-        const isDevtools = !!(app && app.globalData && app.globalData.isDevtools);
-        const host = (app && app.globalData && app.globalData.apiHost) || getBaseUrl();
-        const message = cloudMode
-          ? '云托管服务连接失败，请稍后重试'
-          : (isDevtools
-            ? '无法连接本地服务，请确认后端已启动'
-            : '无法连接服务，请确认手机与电脑连接同一WiFi');
-        const target = cloudMode
-          ? `cloud://${env.CLOUD_ENV_ID}/${env.CLOUD_SERVICE}/api${path}`
-          : getBaseUrl() + path;
-        console.error('[network] request failed:', target, err);
-        wx.showToast && wx.showToast({ title: message, icon: 'none', duration: 3000 });
-        const error = new Error(message);
-        error.cause = err;
-        error.apiHost = host;
-        reject(error);
-      }
+      fail: handleFail
     };
 
     if (cloudMode && !cloudAvailable) {
-      requestOptions.fail(new Error('当前微信基础库不支持 wx.cloud.callContainer'));
+      handleFail(new Error('当前微信基础库不支持 wx.cloud.callContainer'));
       return;
     }
 
-    if (cloudMode) {
-      const cloudEnvId = (app && app.globalData && app.globalData.cloudEnvId) || env.CLOUD_ENV_ID;
-      const cloudService = (app && app.globalData && app.globalData.cloudService) || env.CLOUD_SERVICE;
-      wx.cloud.callContainer(Object.assign({}, requestOptions, {
-        config: { env: cloudEnvId },
-        path: '/api' + path,
-        header: Object.assign({}, requestOptions.header, {
-          'X-WX-SERVICE': cloudService
-        })
-      }));
-    } else {
-      wx.request(Object.assign({}, requestOptions, {
-        url: getBaseUrl() + path
-      }));
+    function runRequest() {
+      if (cloudMode) {
+        const cloudEnvId = (app && app.globalData && app.globalData.cloudEnvId) || env.CLOUD_ENV_ID;
+        const cloudService = (app && app.globalData && app.globalData.cloudService) || env.CLOUD_SERVICE;
+        wx.cloud.callContainer(Object.assign({}, requestOptions, {
+          config: { env: cloudEnvId },
+          path: '/api' + path,
+          header: Object.assign({}, requestOptions.header, {
+            'X-WX-SERVICE': cloudService
+          })
+        }));
+      } else {
+        wx.request(Object.assign({}, requestOptions, {
+          url: getBaseUrl() + path
+        }));
+      }
     }
+    runRequest();
   });
 };
 
@@ -187,10 +233,16 @@ const auth = {
   // 老用户登录（role=user/driver）
   loginBySms: ({ phone, code, role, wx_code }) => request('/auth/login-by-sms', { method: 'POST', data: { phone, code, role, wx_code } }),
   loginByWx: (code, role) => request('/auth/login-by-wx', { method: 'POST', data: { code, role } }),
+  // 微信手机号一键登录/注册（getPhoneNumber 回调 code，无需短信验证码）
+  loginByPhone: ({ phoneCode, loginCode, role, devPhone, nickname }) =>
+    request('/auth/login-by-phone', { method: 'POST', data: { phoneCode, loginCode, role, devPhone, nickname } }),
   // 新用户注册（先校验验证码→再入库→返回token）
   register: (body) => request('/auth/register', { method: 'POST', data: body }),
   switchRole: (role) => request('/auth/switch-role', { method: 'POST', data: { role } }),
-  me: () => request('/auth/me', { method: 'GET' })
+  // 登录后更新微信头像/昵称（同步账号与当前角色资料）
+  updateProfile: (data) => request('/auth/profile', { method: 'POST', data }),
+  // opts 可传 { silent: true } 用于启动时静默验活
+  me: (opts) => request('/auth/me', Object.assign({ method: 'GET' }, opts || {}))
 };
 
 // =====================================================
@@ -255,8 +307,13 @@ const cards = {
 // =====================================================
 const payments = {
   summary: (orderId) => request(`/payments/order/${orderId}/summary`, { method: 'GET' }),
-  payDeposit: (orderId, mode = 'mock', pay_type = 'wechat') => request(`/payments/order/${orderId}/deposit`, { method: 'POST', data: { mode, pay_type } }),
-  payFinal: (orderId, opts = {}) => request(`/payments/order/${orderId}/final`, { method: 'POST', data: { mode: 'mock', pay_type: 'wechat', ...opts } }),
+  // mode: 'wechat' 真实微信支付（默认）；'mock' 仅本地联调
+  payDeposit: (orderId, mode = 'wechat', pay_type = 'wechat') => request(`/payments/order/${orderId}/deposit`, { method: 'POST', data: { mode, pay_type } }),
+  payFinal: (orderId, opts = {}) => request(`/payments/order/${orderId}/final`, { method: 'POST', data: { mode: 'wechat', pay_type: 'wechat', ...opts } }),
+  // 支付前补绑 openid（短信注册用户首次微信支付时）
+  bindOpenid: (code) => request('/payments/bind-openid', { method: 'POST', data: { code } }),
+  // 支付完成后主动对账，防止回调延迟
+  syncOrder: (orderId) => request(`/payments/order/${orderId}/sync`, { method: 'POST' }),
   refundDeposit: (orderId, reason) => request(`/payments/order/${orderId}/refund`, { method: 'POST', data: { reason } }),
   recordsMine: (page = 1, pageSize = 20) => request('/payments/records/mine' + toQuery({ page, pageSize }), { method: 'GET' }),
   // 管理端：手动跑逃单扫描
@@ -267,7 +324,48 @@ const payments = {
 };
 
 // =====================================================
-// 6) 后台管理 /api/cards/admin 调用（可复用给司机客服H5场景）
+// 6) 签到积分 + 支付抵扣（规则后台可控）
+// =====================================================
+const points = {
+  signInfo: () => request('/points/info', { method: 'GET' }),
+  sign: () => request('/points/sign', { method: 'POST' }),
+  records: (page = 1, pageSize = 20, changeType = '') =>
+    request('/points/records' + toQuery({ page, pageSize, change_type: changeType }), { method: 'GET' }),
+  // 抵扣试算：优先按订单，其次按金额；usePoints 不传时服务端返回最大可抵方案
+  quoteByOrder: (orderId, usePoints) =>
+    request('/points/quote' + toQuery({ order_id: orderId, use_points: usePoints }), { method: 'GET' }),
+  quoteByAmount: (amount, usePoints) =>
+    request('/points/quote' + toQuery({ amount, use_points: usePoints }), { method: 'GET' })
+};
+
+// =====================================================
+// 7) 商城模块（/api/mall/*）：商品/地址/订单/支付
+// =====================================================
+const mall = {
+  // 模块开关（公开接口，不弹登录）
+  enabled: () => request('/mall/enabled', { method: 'GET', showLoading: false, silent: true }),
+  // 商品
+  products: (params) => request('/mall/products' + toQuery(params), { method: 'GET' }),
+  categories: () => request('/mall/categories', { method: 'GET', showLoading: false }),
+  productDetail: (id) => request('/mall/products/' + id, { method: 'GET' }),
+  // 收货地址
+  addresses: () => request('/mall/addresses', { method: 'GET' }),
+  createAddress: (body) => request('/mall/addresses', { method: 'POST', data: body }),
+  updateAddress: (id, body) => request('/mall/addresses/' + id, { method: 'PUT', data: body }),
+  deleteAddress: (id) => request('/mall/addresses/' + id, { method: 'DELETE' }),
+  setDefaultAddress: (id) => request('/mall/addresses/' + id + '/default', { method: 'POST' }),
+  // 订单
+  createOrder: (body) => request('/mall/orders', { method: 'POST', data: body }),
+  orders: (params) => request('/mall/orders' + toQuery(params), { method: 'GET' }),
+  orderDetail: (id) => request('/mall/orders/' + id, { method: 'GET' }),
+  cancelOrder: (id, reason) => request('/mall/orders/' + id + '/cancel', { method: 'POST', data: { reason } }),
+  confirmOrder: (id) => request('/mall/orders/' + id + '/confirm', { method: 'POST' }),
+  payOrder: (id, mode = 'wechat') => request('/mall/orders/' + id + '/pay', { method: 'POST', data: { mode } }),
+  syncOrder: (id) => request('/mall/orders/' + id + '/sync', { method: 'POST', showLoading: false, silent: true })
+};
+
+// =====================================================
+// 8) 后台管理 /api/cards/admin 调用（可复用给司机客服H5场景）
 // =====================================================
 const adminCards = {
   list: (params) => request('/cards/admin/list' + toQuery(params), { method: 'GET' }),
@@ -276,6 +374,16 @@ const adminCards = {
   batchAllocate: (body) => request('/cards/admin/batch-allocate', { method: 'POST', data: body }),
   usages: () => request('/cards/admin/usages', { method: 'GET' }),
   allocations: () => request('/cards/admin/allocations', { method: 'GET' })
+};
+
+// =====================================================
+// 9) 首页地图：按视野拉取在线司机（公开接口）
+// =====================================================
+const dispatch = {
+  // params: { lat, lng, radiusKm, limit }
+  nearbyDrivers: (params) => request('/dispatch/nearby-drivers' + toQuery(params), {
+    method: 'GET', showLoading: false, silent: true
+  })
 };
 
 // utils
@@ -293,14 +401,16 @@ function toQuery(obj) {
 
 module.exports = {
   BASE_URL, FILE_BASE_URL, request, resolveImageUrl, resolveImageUrlForDisplay, uploadImage,
-  auth, config, orders, user, driver, cards, payments, adminCards,
+  auth, config, orders, user, driver, cards, payments, adminCards, points, mall, dispatch,
   // 旧命名兼容
   checkAccount: auth.checkAccount,
   sendSms: auth.sendSms,
   loginBySms: auth.loginBySms,
   loginByWx: auth.loginByWx,
+  loginByPhone: auth.loginByPhone,
   register: auth.register,
   switchRole: auth.switchRole,
+  updateProfile: auth.updateProfile,
   authMe: auth.me,
   getDriverLevels: config.driverLevels,
   getPricing: config.pricing,

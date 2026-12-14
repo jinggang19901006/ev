@@ -1,175 +1,193 @@
-<!-- pages/home/home.wxml - 首页 -->
-<view class="container">
-  <!-- 顶部横幅区域 -->
-  <view class="hero-section" style="padding-top: {{statusBarHeight + 44}}px;">
-    <!-- 背景光效 -->
-    <view class="hero-bg-glow"></view>
-    <view class="hero-bg-grid"></view>
+<!-- pages/home-user/home-user.wxml - 首页（真实地图 + 视野内在线救援车 + 双入口抽屉） -->
+<view class="page">
 
-    <!-- 服务标识 -->
-    <view class="hero-content">
-      <view class="hero-badge">
-        <view class="badge-dot pulse"></view>
-        <text class="badge-text">60kW 直流快充</text>
+  <!-- 自定义导航栏 -->
+  <view class="nav" style="height:{{statusBarHeight + 44}}px;padding-top:{{statusBarHeight}}px;">
+    <view class="nav-inner">
+      <text class="nav-title">绵阳汇援救援</text>
+      <text class="nav-sub">24h 应急充电</text>
+    </view>
+  </view>
+
+  <!-- 地图区（原生地图铺底，浮层与抽屉覆盖其上） -->
+  <view class="map-wrap" style="top:{{statusBarHeight + 44}}px;">
+    <map
+      id="homeMap"
+      class="map"
+      latitude="{{center.lat}}"
+      longitude="{{center.lng}}"
+      scale="{{scale}}"
+      markers="{{markers}}"
+      show-location="{{locationReady}}"
+      enable-zoom="{{true}}"
+      enable-scroll="{{true}}"
+      enable-rotate="{{false}}"
+      enable-overlooking="{{false}}"
+      bindmarkertap="onMarkerTap"
+      bindcallouttap="onMarkerTap"
+      bindregionchange="onRegionChange"
+      bindtap="onMapTap"
+    ></map>
+
+    <!-- 视野内在线数量（拖动/缩放后联动） -->
+    <view class="region-bar {{regionLoading ? 'loading' : ''}}" wx:if="{{!permDenied}}">
+      <view class="region-dot"></view>
+      <text wx:if="{{regionLoading}}">视野更新中…</text>
+      <text wx:else>{{regionText}}</text>
+    </view>
+
+    <!-- 视野信息（中心/半径/缩放），不伪造地址 -->
+    <view class="loc-bar {{permDenied ? 'loc-bar-low' : ''}}">
+      <view class="loc-title">
+        <view class="loc-pin"></view>
+        <text>{{locTitle}}</text>
       </view>
-
-      <view class="hero-title">绵阳24小时</view>
-      <view class="hero-title accent">新能源应急充电救援</view>
-
-      <view class="hero-tags">
-        <view class="hero-tag">
-          <view class="tag-dot green"></view>
-          <text>24小时服务</text>
-        </view>
-        <view class="hero-tag">
-          <view class="tag-dot cyan"></view>
-          <text>60kW大功率</text>
-        </view>
-        <view class="hero-tag">
-          <view class="tag-dot green"></view>
-          <text>移动上门救援</text>
-        </view>
+      <view class="loc-meta">
+        <text>视野半径 <text class="hl">{{radiusText}}</text></text>
+        <text>缩放 <text class="hl">{{zoomText}}</text></text>
       </view>
+      <text class="loc-coord" wx:if="{{locCoord}}">{{locCoord}}</text>
+    </view>
 
-      <!-- 夜间提示 -->
-      <view class="night-tip" wx:if="{{isNight}}">
-        <text class="night-tip-text">当前为夜间时段（22:00-06:00），执行夜间价格</text>
+    <!-- 缩放 -->
+    <view class="zoom-box">
+      <view class="zoom-btn" bindtap="onZoomIn" hover-class="ctrl-hover">＋</view>
+      <view class="zoom-btn" bindtap="onZoomOut" hover-class="ctrl-hover">－</view>
+    </view>
+
+    <!-- 刷新 / 回中 -->
+    <view class="map-ctrl">
+      <view class="ctrl-btn {{refreshing ? 'spin' : ''}}" bindtap="onRefresh" hover-class="ctrl-hover">↻</view>
+      <view class="ctrl-btn" bindtap="onLocate" hover-class="ctrl-hover">
+        <view class="ico-cross"><view class="ico-cross-dot"></view></view>
+      </view>
+    </view>
+
+    <!-- 定位授权拒绝横幅 -->
+    <view class="perm-banner" wx:if="{{permDenied}}">
+      <view class="perm-text">
+        <text class="perm-title">定位权限未开启</text>
+        <text class="perm-desc">无法显示附近救援车，可手动选点下单</text>
+      </view>
+      <view class="perm-btn" bindtap="onOpenSetting">去授权</view>
+    </view>
+
+    <!-- 视野内无车 -->
+    <view class="map-empty" wx:if="{{showEmpty && !permDenied}}">
+      <view class="empty-box">
+        <text class="empty-title">当前视野内暂无在线救援车</text>
+        <text class="empty-desc">可缩小地图扩大范围，或电话联系平台</text>
       </view>
     </view>
   </view>
 
-  <!-- 进行中订单提示 -->
-  <view class="active-order-bar" wx:if="{{activeOrder}}" bindtap="onViewActiveOrder">
-    <view class="active-order-left">
-      <view class="active-pulse"></view>
-      <text class="active-text">您有进行中的救援订单</text>
+  <!-- 司机信息卡 -->
+  <view class="card-mask" wx:if="{{driverCard}}" bindtap="onCloseDriverCard"></view>
+  <view class="driver-card" wx:if="{{driverCard}}">
+    <view class="dc-grip"></view>
+    <view class="dc-head">
+      <view class="dc-avatar">{{driverCard.avatarText}}</view>
+      <view class="dc-meta">
+        <view class="dc-name-row">
+          <text class="dc-name">{{driverCard.name}}</text>
+          <text class="dc-badge">● 在线空闲</text>
+        </view>
+        <view class="dc-sub">
+          <text class="dc-level" wx:if="{{driverCard.level_name}}">{{driverCard.level_name}}</text>
+          <text class="dc-orders">近 7 天接单 {{driverCard.accept_count_7d}}</text>
+        </view>
+      </view>
     </view>
-    <text class="active-arrow">查看 ></text>
+    <view class="dc-stats">
+      <view class="dc-stat">
+        <text class="dc-num">{{driverCard.distance_km}}</text>
+        <text class="dc-label">直线距离 km</text>
+      </view>
+      <view class="dc-stat">
+        <text class="dc-num green">{{driverCard.eta_min}}</text>
+        <text class="dc-label">预估到达 分钟</text>
+      </view>
+      <view class="dc-stat">
+        <text class="dc-num">{{driverCard.level_badge || '—'}}</text>
+        <text class="dc-label">服务等级</text>
+      </view>
+    </view>
+    <text class="dc-note">距离为地图直线估算，实际里程以下单后路线规划为准</text>
+    <view class="dc-actions">
+      <view class="btn btn-ghost" bindtap="onCallPlatform" hover-class="btn-hover">联系平台</view>
+      <view class="btn btn-primary" bindtap="onCallDriver" hover-class="btn-hover">呼叫该车</view>
+    </view>
   </view>
 
-  <!-- 一键救援按钮区（放在显眼位置） -->
-  <view class="rescue-section">
-    <view class="rescue-button" bindtap="onRescue">
-      <view class="rescue-button-bg"></view>
-      <view class="rescue-button-inner">
-        <view class="rescue-icon-wrap">
-          <view class="rescue-pulse-ring"></view>
-          <view class="rescue-pulse-ring delay"></view>
-          <view class="rescue-icon-center">
-            <view class="rescue-bolt"></view>
+  <!-- 底部抽屉：双入口 + 原首页模块 -->
+  <view class="bottom-sheet {{sheetCollapsed ? 'collapsed' : ''}}">
+    <view class="sheet-handle" bindtap="onToggleSheet">
+      <view class="grip-bar">
+        <text class="caret">{{sheetCollapsed ? '▴' : '▾'}}</text>
+      </view>
+    </view>
+
+    <view class="entry-row">
+      <view class="entry road" bindtap="onEntryRoad" hover-class="entry-hover">
+        <view class="e-badge">
+          <view class="e-bolt"></view>
+        </view>
+        <view class="e-text">
+          <text class="e-name">道路救援</text>
+          <text class="e-desc">城区/省道 · 在线派单</text>
+        </view>
+        <text class="e-arrow">›</text>
+      </view>
+      <view class="entry highway" bindtap="onEntryHighway" hover-class="entry-hover">
+        <view class="e-badge">
+          <text class="e-warn">!</text>
+        </view>
+        <view class="e-text">
+          <text class="e-name">高速救援</text>
+          <text class="e-desc">高速公路 · 提前准备</text>
+        </view>
+        <text class="e-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="sheet-body" wx:if="{{!sheetCollapsed}}">
+      <scroll-view scroll-y class="sheet-scroll">
+        <view class="ongoing" wx:if="{{activeOrder}}" bindtap="onViewActiveOrder" hover-class="entry-hover">
+          <view class="ongoing-dot"></view>
+          <view class="ongoing-text">
+            <text class="ongoing-title">进行中订单</text>
+            <text class="ongoing-desc">{{activeOrderText}}</text>
+          </view>
+          <text class="ongoing-arrow">查看 ›</text>
+        </view>
+
+        <view class="service-grid">
+          <view class="service-item" wx:for="{{services}}" wx:key="name">
+            <text class="service-name">{{item.name}}</text>
+            <text class="service-desc">{{item.desc}}</text>
           </view>
         </view>
-        <text class="rescue-text">一键呼叫救援</text>
-        <text class="rescue-subtext">24小时随时响应</text>
-      </view>
-    </view>
 
-    <!-- 电话救援 -->
-    <view class="phone-rescue" bindtap="onCallPhone">
-      <view class="phone-icon-circle">
-        <view class="phone-icon"></view>
-      </view>
-      <view class="phone-info">
-        <text class="phone-label">电话救援</text>
-        <text class="phone-number">{{serviceInfo.phone || '15228301555'}}</text>
-      </view>
-      <view class="phone-arrow">></view>
-    </view>
-  </view>
-
-  <!-- 服务特点 -->
-  <view class="section">
-    <view class="section-title">服务特点</view>
-    <view class="features-grid">
-      <view class="feature-item">
-        <view class="feature-icon icon-power">
-          <view class="icon-bolt"></view>
-        </view>
-        <text class="feature-name">60kW直流快充</text>
-        <text class="feature-desc">大功率移动充电车</text>
-      </view>
-      <view class="feature-item">
-        <view class="feature-icon icon-speed">
-          <view class="icon-clock"></view>
-        </view>
-        <text class="feature-name">30分钟到达</text>
-        <text class="feature-desc">绵阳及周边快速响应</text>
-      </view>
-      <view class="feature-item">
-        <view class="feature-icon icon-rescue">
-          <view class="icon-truck"></view>
-        </view>
-        <text class="feature-name">上门救援</text>
-        <text class="feature-desc">无需拖车现场充电</text>
-      </view>
-      <view class="feature-item">
-        <view class="feature-icon icon-safe">
-          <view class="icon-shield"></view>
-        </view>
-        <text class="feature-name">安全可靠</text>
-        <text class="feature-desc">专业团队持证作业</text>
-      </view>
-    </view>
-  </view>
-
-  <!-- 定价展示 -->
-  <view class="section">
-    <view class="section-title">服务定价</view>
-    <view class="section-subtitle">
-      <text>30公里内一口价，超出部分{{pricingList[0].extraPerKm || 5}}元/公里</text>
-    </view>
-
-    <view class="pricing-list">
-      <view class="pricing-card" wx:for="{{pricingList}}" wx:key="type">
-        <view class="pricing-header">
-          <view class="pricing-vehicle">
-            <text class="vehicle-icon-small" wx:if="{{item.type === 'small'}}">S</text>
-            <text class="vehicle-icon-medium" wx:if="{{item.type === 'medium'}}">M</text>
-            <text class="vehicle-icon-large" wx:if="{{item.type === 'large'}}">L</text>
-            <view class="vehicle-info">
-              <text class="vehicle-name">{{item.name}}</text>
-              <text class="vehicle-range">{{item.baseDistance}}公里内一口价</text>
-            </view>
+        <view class="price-card" wx:if="{{pricing}}">
+          <view class="price-head">
+            <text class="price-title">透明计价</text>
+            <text class="price-tip">小型车 · {{pricing.isNight ? '当前夜间价' : '当前日间价'}}</text>
           </view>
-        </view>
-        <view class="pricing-body">
-          <view class="price-item">
-            <text class="price-label">白天</text>
-            <text class="price-value">{{item.dayPrice}}</text>
-            <text class="price-unit">元</text>
+          <view class="price-row">
+            <text>起步价（含 {{pricing.baseDistance}}km）</text>
+            <text class="price-val">¥{{pricing.isNight ? pricing.night : pricing.day}}</text>
           </view>
-          <view class="price-divider"></view>
-          <view class="price-item {{isNight ? 'active' : ''}}">
-            <text class="price-label">夜间</text>
-            <text class="price-value">{{item.nightPrice}}</text>
-            <text class="price-unit">元</text>
+          <view class="price-row">
+            <text>超里程费</text>
+            <text class="price-val">¥{{pricing.extraPerKm}}/km</text>
           </view>
+          <view class="price-row">
+            <text>含基础电量 {{pricing.baseKwh}} 度，超出</text>
+            <text class="price-val">¥{{pricing.extraKwhPrice}}/度</text>
+          </view>
+          <text class="price-foot">夜间时段 22:00-06:00 · 高速费/停车费据实收取</text>
         </view>
-        <view class="pricing-badge" wx:if="{{isNight}}">
-          <text>当前夜间价格</text>
-        </view>
-      </view>
+      </scroll-view>
     </view>
-
-    <view class="pricing-notes">
-      <view class="note-item">
-        <view class="note-dot"></view>
-        <text>夜间时段：22:00 - 次日06:00</text>
-      </view>
-      <view class="note-item">
-        <view class="note-dot"></view>
-        <text>超出30公里部分，按5元/公里计费</text>
-      </view>
-      <view class="note-item">
-        <view class="note-dot"></view>
-        <text>高速费/停车费等额外费用据实收取</text>
-      </view>
-    </view>
-  </view>
-
-  <!-- 底部信息 -->
-  <view class="footer-info">
-    <text class="footer-text">服务区域：绵阳及周边30公里</text>
-    <text class="footer-text">服务时间：7x24小时全年无休</text>
   </view>
 </view>

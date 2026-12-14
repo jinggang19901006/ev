@@ -104,6 +104,18 @@
           </view>
         </view>
 
+        <!-- 救援位置地图：点击等同导航，进入微信原生地图 -->
+        <map
+          wx:if="{{order.latitude && order.longitude}}"
+          class="order-map"
+          latitude="{{order.latitude}}"
+          longitude="{{order.longitude}}"
+          scale="15"
+          markers="{{order.mapMarkers}}"
+          enable-zoom
+          bindtap="onNavigate"
+        ></map>
+
         <view class="divider" wx:if="{{order.remark}}"></view>
 
         <!-- 备注 -->
@@ -243,6 +255,22 @@
       </view>
 
       <view class="modal-body">
+        <!-- 实际补电量（必填，决定超电量费） -->
+        <view class="fee-item kwh-item">
+          <view class="fee-label">
+            <text class="fee-icon">⚡</text>
+            <text>实际补电量（度）</text>
+          </view>
+          <view class="fee-input-box">
+            <input class="fee-input" type="digit" placeholder="必填" placeholder-class="fee-placeholder" value="{{chargingKwh}}" bindinput="onChargingKwhInput" />
+            <text class="fee-unit fee-unit-right">度</text>
+          </view>
+        </view>
+        <view class="kwh-hint">
+          <text>基础电量{{baseKwh}}度已含在基础价内，超出部分按{{extraKwhPrice}}元/度结算</text>
+          <text class="kwh-preview">预计超电量费：¥{{kwhFeePreview}}</text>
+        </view>
+
         <view class="fee-item">
           <view class="fee-label">
             <text class="fee-icon">🛣️</text>

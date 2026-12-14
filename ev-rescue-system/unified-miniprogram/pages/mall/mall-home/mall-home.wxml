@@ -1,0 +1,89 @@
+<!-- pages/mall/mall-home/mall-home.wxml -->
+<view class="mall-page">
+  <!-- 顶部搜索 -->
+  <view class="search-bar">
+    <view class="search-box">
+      <text class="search-icon">🔍</text>
+      <input
+        class="search-input"
+        placeholder="搜索救援装备/车载好物"
+        placeholder-class="ph"
+        value="{{keyword}}"
+        confirm-type="search"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <text wx:if="{{keyword}}" class="search-clear" bindtap="onClearKeyword">✕</text>
+    </view>
+    <view class="cart-entry" bindtap="goCart">
+      <text class="cart-icon">🛒</text>
+      <view wx:if="{{cartCount > 0}}" class="cart-badge">{{cartCount > 99 ? '99+' : cartCount}}</view>
+    </view>
+  </view>
+
+  <!-- 分类横向滚动 -->
+  <scroll-view scroll-x class="category-bar" enhanced show-scrollbar="{{false}}">
+    <view
+      class="category-chip {{activeCategory === item ? 'on' : ''}}"
+      wx:for="{{categories}}"
+      wx:key="*this"
+      data-cat="{{item}}"
+      bindtap="onCategoryTap"
+    >{{item}}</view>
+  </scroll-view>
+
+  <!-- 商城关闭态（后台运行中关闭开关时的兜底） -->
+  <view wx:if="{{!enabled && !loading}}" class="closed-state">
+    <view class="closed-icon">🏪</view>
+    <view class="closed-title">商城暂未开放</view>
+    <view class="closed-desc">商城正在筹备中，敬请期待</view>
+    <button class="btn-primary" bindtap="goHome">返回首页</button>
+  </view>
+
+  <!-- 加载骨架 -->
+  <view wx:elif="{{loading && products.length === 0}}" class="grid">
+    <view class="product-card skeleton" wx:for="{{[1,2,3,4]}}" wx:key="*this">
+      <view class="sk-img"></view>
+      <view class="sk-line w80"></view>
+      <view class="sk-line w50"></view>
+    </view>
+  </view>
+
+  <!-- 空结果 -->
+  <view wx:elif="{{products.length === 0}}" class="empty-state">
+    <view class="empty-icon">📦</view>
+    <view class="empty-text">没有找到相关商品</view>
+  </view>
+
+  <!-- 商品网格 -->
+  <view wx:else class="grid">
+    <view
+      class="product-card"
+      wx:for="{{products}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      bindtap="goDetail"
+    >
+      <view class="product-img-wrap">
+        <image class="product-img" src="{{item.coverUrl}}" mode="aspectFill" lazy-load />
+        <view wx:if="{{item.stock <= 0}}" class="sold-out-mask">已售罄</view>
+      </view>
+      <view class="product-info">
+        <view class="product-name">{{item.name}}</view>
+        <view class="product-desc">{{item.description}}</view>
+        <view class="product-bottom">
+          <view class="price-row">
+            <text class="price">¥{{item.priceText}}</text>
+            <text wx:if="{{item.original_price > item.price}}" class="origin-price">¥{{item.originText}}</text>
+          </view>
+          <text class="sales">已售{{item.sales || 0}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{products.length > 0}}" class="list-footer">
+    <text wx:if="{{hasMore}}">上拉加载更多</text>
+    <text wx:else>—— 已经到底啦 ——</text>
+  </view>
+</view>

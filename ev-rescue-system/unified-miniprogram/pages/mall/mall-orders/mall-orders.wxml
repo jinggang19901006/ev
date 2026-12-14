@@ -1,0 +1,52 @@
+<!-- pages/mall/mall-orders/mall-orders.wxml -->
+<view class="orders-page">
+  <scroll-view scroll-x class="tabs" enhanced show-scrollbar="{{false}}">
+    <view
+      wx:for="{{tabs}}"
+      wx:key="key"
+      class="tab {{activeStatus === item.key ? 'on' : ''}}"
+      data-key="{{item.key}}"
+      bindtap="onTabTap"
+    >{{item.label}}</view>
+  </scroll-view>
+
+  <view wx:if="{{loading && orders.length === 0}}" class="loading-tip">加载中...</view>
+
+  <view wx:elif="{{orders.length === 0}}" class="empty">
+    <view class="empty-icon">📭</view>
+    <view class="empty-text">暂无相关订单</view>
+    <button class="btn-primary" bindtap="goMall">去商城看看</button>
+  </view>
+
+  <view wx:else class="order-list">
+    <view class="order-card" wx:for="{{orders}}" wx:key="id" data-id="{{item.id}}" bindtap="goDetail">
+      <view class="card-head">
+        <text class="order-no">订单号：{{item.order_no}}</text>
+        <text class="status status-{{item.status}}">{{item.status_text}}</text>
+      </view>
+
+      <view class="goods-line" wx:for="{{item.items}}" wx:for-item="g" wx:key="product_id">
+        <image class="goods-img" src="{{g.coverUrl}}" mode="aspectFill" />
+        <view class="goods-info">
+          <view class="goods-name">{{g.name}}</view>
+          <view class="goods-meta">
+            <text class="goods-price">¥{{g.priceText}}</text>
+            <text class="goods-qty">×{{g.quantity}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="card-foot">
+        <text class="total">{{item.items.length}}件商品 实付：<text class="amount">¥{{item.payText}}</text></text>
+      </view>
+
+      <view class="actions" catchtap="noop">
+        <button wx:if="{{item.status === 'pending_pay'}}" class="btn-ghost" catchtap="onCancel" data-id="{{item.id}}">取消订单</button>
+        <button wx:if="{{item.status === 'pending_pay'}}" class="btn-solid" catchtap="onPay" data-id="{{item.id}}">去支付</button>
+        <button wx:if="{{item.status === 'shipped'}}" class="btn-solid" catchtap="onConfirm" data-id="{{item.id}}">确认收货</button>
+        <button wx:if="{{item.status === 'shipped'}}" class="btn-ghost" catchtap="onTrack" data-id="{{item.id}}">查看物流</button>
+        <button wx:if="{{item.status === 'paid'}}" class="btn-ghost" catchtap="onRemind" data-id="{{item.id}}">提醒发货</button>
+      </view>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,58 @@
+<!-- pages/mall/mall-order-confirm/mall-order-confirm.wxml -->
+<view class="confirm-page">
+  <!-- 收货地址 -->
+  <view class="address-card" bindtap="chooseAddress">
+    <block wx:if="{{address}}">
+      <view class="addr-icon">📍</view>
+      <view class="addr-body">
+        <view class="addr-line1">
+          <text class="addr-name">{{address.name}}</text>
+          <text class="addr-phone">{{address.phone}}</text>
+          <text wx:if="{{address.is_default}}" class="default-tag">默认</text>
+        </view>
+        <view class="addr-line2">{{address.regionText}}{{address.detail}}</view>
+      </view>
+      <view class="arrow">›</view>
+    </block>
+    <block wx:else>
+      <view class="addr-icon">📍</view>
+      <view class="addr-body">
+        <view class="addr-empty">请选择收货地址</view>
+      </view>
+      <view class="arrow">›</view>
+    </block>
+  </view>
+
+  <!-- 商品清单 -->
+  <view class="goods-card">
+    <view class="goods-item" wx:for="{{items}}" wx:key="product_id">
+      <image class="goods-img" src="{{item.coverUrl}}" mode="aspectFill" />
+      <view class="goods-body">
+        <view class="goods-name">{{item.name}}</view>
+        <view class="goods-bottom">
+          <text class="goods-price">¥{{item.priceText}}</text>
+          <text class="goods-qty">×{{item.quantity}}</text>
+        </view>
+      </view>
+    </view>
+    <view class="remark-row">
+      <text class="remark-label">订单备注</text>
+      <input class="remark-input" placeholder="选填，给卖家留言（200字内）" placeholder-class="ph" maxlength="200" value="{{remark}}" bindinput="onRemark" />
+    </view>
+  </view>
+
+  <!-- 金额 -->
+  <view class="amount-card">
+    <view class="amount-row"><text>商品金额</text><text>¥{{goodsText}}</text></view>
+    <view class="amount-row"><text>运费</text><text>¥{{freightText}}</text></view>
+    <view class="amount-row total"><text>实付款</text><text class="pay-amount">¥{{payText}}</text></view>
+  </view>
+
+  <view class="submit-bar">
+    <view class="submit-total">
+      <text class="submit-label">合计：</text>
+      <text class="submit-price">¥{{payText}}</text>
+    </view>
+    <button class="btn-submit" bindtap="onSubmit" loading="{{submitting}}">提交订单</button>
+  </view>
+</view>

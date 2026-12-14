@@ -22,7 +22,8 @@ App({
     wxOpenid: '',            // 登录后拿到的openid
     statusBarHeight: 0,      // 自定义导航栏用
     navBarHeight: 0,
-    levelDict: []            // V1-V7字典（用于展示渐变色徽章）
+    levelDict: [],           // V1-V7字典（用于展示渐变色徽章）
+    mallEnabled: false       // 商城模块开关（后台 mall_enabled 控制，关闭时隐藏商城Tab）
   },
 
   onLaunch() {
@@ -59,8 +60,24 @@ App({
     // 预取等级字典（V1-V7 渐变色/发光阴影配置）
     this.loadLevelDict();
 
+    // 商城开关：先读本地缓存保证 Tab 即时渲染，再静默拉取最新值
+    try {
+      this.globalData.mallEnabled = wx.getStorageSync('mall_enabled') === true;
+    } catch (e) { /* ignore */ }
+    this._lastMallFetchAt = Date.now();
+    this.loadMallEnabled();
+
     // 登录/未登录跳转：有role进对应首页，否则进 auth-entry 选择身份
     wx.setStorage({ key: 'app_launch_at', data: Date.now() });
+  },
+
+  onShow() {
+    // 回到前台时重新拉取商城开关：后台改了开关后，无需重启小程序即可生效
+    // 3 秒节流，避免与 onLaunch 的首次拉取重复
+    const now = Date.now();
+    if (now - (this._lastMallFetchAt || 0) < 3000) return;
+    this._lastMallFetchAt = now;
+    this.loadMallEnabled();
   },
 
   configureApiEndpoint() {
@@ -165,6 +182,42 @@ App({
     } catch (e) {
       this.globalData.levelDict = [];
     }
+  },
+
+  // 拉取商城模块开关；失败时保持本地缓存值，弱网/旧后端不影响救援主功能
+  async loadMallEnabled() {
+    const host = (this.globalData && this.globalData.apiHost) || env.DEVTOOLS_HOST || '';
+    // 失败重试 1 次：覆盖冷启动竞态、本地服务未起、真机网络抖动等场景
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const data = await api.mall.enabled();
+        const enabled = Boolean(data && data.enabled);
+        this.globalData.mallEnabled = enabled;
+        try { wx.setStorageSync('mall_enabled', enabled); } catch (e) {}
+        console.info(`[mall] 商城开关：${enabled ? '开启' : '关闭'}（接口 ${host}/api/mall/enabled）`);
+        this.refreshActiveTabBar();
+        return enabled;
+      } catch (e) {
+        console.warn(`[mall] 开关拉取失败（第 ${attempt + 1} 次）：`, e && e.message, '目标主机：', host);
+        if (attempt === 0) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+      }
+    }
+    console.error('[mall] 开关拉取持续失败，沿用本地缓存值：', this.globalData.mallEnabled);
+    return this.globalData.mallEnabled;
+  },
+
+  // 开关异步到达后刷新当前页面的自定义 tabBar，避免入口延迟一个生命周期
+  refreshActiveTabBar() {
+    try {
+      const pages = getCurrentPages();
+      const cur = pages[pages.length - 1];
+      if (cur && typeof cur.getTabBar === 'function') {
+        const tabBar = cur.getTabBar();
+        if (tabBar && typeof tabBar.refresh === 'function') tabBar.refresh();
+      }
+    } catch (e) { /* ignore */ }
   },
 
   // 根据V等级id返回完整等级信息（含渐变色+发光色）

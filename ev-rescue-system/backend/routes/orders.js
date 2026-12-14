@@ -18,6 +18,7 @@ module.exports = function(authMiddleware, upload) {
   const STATUS_CN  = { pending:'待派单', accepted:'司机已接单', dispatched:'司机出发中', arrived:'已到达现场', charging:'充电服务中', completed:'服务已完成', cancelled:'订单已取消' };
   const DEPOSIT_CN = { unpaid:'待支付押金', paid:'押金已支付', refunded:'押金已退还', none:'无押金' };
   const PAYMENT_CN = { unpaid:'待支付尾款', paid:'尾款已结清', partial:'部分已支付', refunded:'已退款' };
+  const RESCUE_TYPE_CN = { road:'道路救援', highway:'高速救援' };
   function normOrder(o) {
     if (!o) return o;
     const depositStatus = String(o.deposit_status || 'unpaid');
@@ -47,7 +48,24 @@ module.exports = function(authMiddleware, upload) {
       status_line: statusLine,
       distance_km: Number(o.distance_km || 0),
       distance_source: o.distance_source || 'unavailable',
-      distance_is_estimate: Number(o.distance_is_estimate || 0)
+      distance_is_estimate: Number(o.distance_is_estimate || 0),
+      // 电量计价与积分抵扣出参
+      base_kwh: Number(o.base_kwh || 0),
+      extra_kwh_price: Number(o.extra_kwh_price || 0),
+      charging_kwh: Number(o.charging_kwh || 0),
+      kwh_fee: Number(o.kwh_fee || 0),
+      point_used: Number(o.point_used || 0),
+      point_discount_amount: Number(o.point_discount_amount || 0),
+      // 救援类型（road 道路救援 / highway 高速救援）
+      rescue_type: o.rescue_type || 'road',
+      rescue_type_cn: RESCUE_TYPE_CN[o.rescue_type || 'road'],
+      // 用户指定司机（非空表示该单不走平台派单）
+      designated_driver_id: o.designated_driver_id || null,
+      is_designated: !!o.designated_driver_id,
+      // 驾车距离计价失败时的待复核标记（算路配额/网络异常，价格暂按预估）
+      pricing_pending: Number(o.pricing_pending || 0),
+      pricing_pending_reason: o.pricing_pending_reason || '',
+      pricing_pending_at: o.pricing_pending_at || ''
     };
   }
 
@@ -65,7 +83,8 @@ module.exports = function(authMiddleware, upload) {
       pickup_description: 'pickupDescription',
       distance_km: 'distanceKm', distance: 'distanceKm',
       extra_fee: 'extraFee',
-      contact_name: 'contactName', contact_phone: 'contactPhone'
+      contact_name: 'contactName', contact_phone: 'contactPhone',
+      rescue_type: 'rescueType'
     };
     for (const k in map) if (b[k] != null && b[map[k]] == null) b[map[k]] = b[k];
     return b;
@@ -83,12 +102,19 @@ module.exports = function(authMiddleware, upload) {
       pickupLng,
       pickupAddress,
       pickupDescription,
-      extraFee         // 预估额外费用
+      extraFee,        // 预估额外费用
+      rescueType       // road/highway
     } = req.body;
 
     const pickupLocation = locationPricing.normalizeLocation(pickupLat, pickupLng);
     if (!vehicleType || !pickupAddress || !pickupLocation) {
       return res.json({ code: 1, message: '请选择车型并通过地图选择准确的救援位置' });
+    }
+
+    // 救援类型：只接受道路救援/高速救援两个入口，非法值直接报错，不静默降级
+    const safeRescueType = rescueType == null || rescueType === '' ? 'road' : String(rescueType);
+    if (!RESCUE_TYPE_CN[safeRescueType]) {
+      return res.json({ code: 1, message: '救援类型不正确，仅支持道路救援或高速救援' });
     }
 
     // ===== 需求5：信用积分拦截 + 逃单记录拦截（不满足不能下单）=====
@@ -97,18 +123,60 @@ module.exports = function(authMiddleware, upload) {
       return res.json({ code: 4025, message: uChk.reason, data: { credit_score: uChk.score } });
     }
 
+    // ===== 用户指定司机：从首页地图点选某位司机直接呼叫，该单不走平台派单 =====
+    const designatedRaw = req.body.driverId != null ? req.body.driverId : req.body.driver_id;
+    const designatedId = designatedRaw == null || designatedRaw === '' ? null : Number(designatedRaw);
+    let designatedDriver = null;
+    if (designatedId !== null) {
+      if (!Number.isFinite(designatedId) || designatedId <= 0) {
+        return res.json({ code: 1, message: '所选司机编号无效，请返回首页重新选择' });
+      }
+      designatedDriver = (db.data.drivers || []).find(item => Number(item.id) === designatedId) || null;
+      if (!designatedDriver) {
+        return res.json({ code: 1, message: '所选司机不存在，请返回首页重新选择' });
+      }
+      if (!(designatedDriver.approved === 1 || designatedDriver.approved === true || String(designatedDriver.approved) === '1')) {
+        return res.json({ code: 1, message: '所选司机未通过审核，请重新选择' });
+      }
+      if (designatedDriver.status !== 'online') {
+        return res.json({ code: 1, message: '所选司机当前不在线，请重新选择' });
+      }
+      if (!locationPricing.hasFreshDriverLocation(designatedDriver)) {
+        return res.json({ code: 1, message: '所选司机位置信息已过期，请重新选择' });
+      }
+      const driverBusy = (db.data.orders || []).some(order =>
+        Number(order.driver_id) === designatedId &&
+        ['accepted', 'dispatched', 'arrived', 'charging'].includes(order.status)
+      );
+      if (driverBusy) {
+        return res.json({ code: 1, message: '所选司机正在执行其他订单，请重新选择' });
+      }
+    }
+
     const settings = dispatch.readSettings();
     let nearest;
     try {
-      nearest = await locationPricing.findNearestAvailableDriver(
-        pickupLocation.lat,
-        pickupLocation.lng,
-        {
-          maxDistanceKm: settings.maxDistanceKm,
-          maxCandidates: settings.maxCandidates,
-          allowBusy: settings.allowBusy
-        }
-      );
+      if (designatedDriver) {
+        // 指定司机：按该司机当前位置算路计价，避免下单页显示的距离与最终司机不一致
+        const route = await locationPricing.getTencentDrivingRoute(
+          designatedDriver.lat,
+          designatedDriver.lng,
+          pickupLocation.lat,
+          pickupLocation.lng,
+          { accuracy: designatedDriver.location_accuracy }
+        );
+        nearest = { driver: designatedDriver, ...route };
+      } else {
+        nearest = await locationPricing.findNearestAvailableDriver(
+          pickupLocation.lat,
+          pickupLocation.lng,
+          {
+            maxDistanceKm: settings.maxDistanceKm,
+            maxCandidates: settings.maxCandidates,
+            allowBusy: settings.allowBusy
+          }
+        );
+      }
     } catch (error) {
       return res.json({ code: 1, message: error.message || '腾讯地图路线计算失败' });
     }
@@ -148,8 +216,10 @@ module.exports = function(authMiddleware, upload) {
         distance_km, distance_source, distance_is_estimate, distance_calculated_at,
         pricing_driver_id, route_duration_minutes, route_toll, route_policy, route_request_id,
         base_price, distance_fee, extra_fee, total_price, is_night,
-        deposit_amount, deposit_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        deposit_amount, deposit_status,
+        base_kwh, extra_kwh_price, charging_kwh, kwh_fee,
+        rescue_type, designated_driver_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       orderNo, req.user.id, vehicleType, vehiclePlate || '', batteryPercent || 0, dashboardOff ? 1 : 0,
       pickupLocation.lat, pickupLocation.lng, pickupAddress, pickupDescription || '',
@@ -157,7 +227,9 @@ module.exports = function(authMiddleware, upload) {
       nearest.durationMinutes, nearest.toll, nearest.policy, nearest.requestId,
       priceResult.basePrice, priceResult.distanceFee,
       priceResult.extraFee, priceResult.totalPrice, priceResult.isNight,
-      dep.deposit, 'unpaid'
+      dep.deposit, 'unpaid',
+      priceResult.baseKwh, priceResult.extraKwhPrice, priceResult.baseKwh, 0,
+      safeRescueType, designatedDriver ? designatedDriver.id : null
     );
 
     const order = db.prepare('SELECT * FROM orders WHERE order_no = ?').get(orderNo);
@@ -172,7 +244,9 @@ module.exports = function(authMiddleware, upload) {
       }
     } else {
       order.dispatch_status = 'waiting_deposit';
-      order.dispatch_reason = '等待用户支付押金后进入派单';
+      order.dispatch_reason = designatedDriver
+        ? '等待用户支付押金后直接派给所选司机'
+        : '等待用户支付押金后进入派单池';
       db.save();
     }
     const candidates = dispatchResult.candidates || [];
@@ -183,10 +257,15 @@ module.exports = function(authMiddleware, upload) {
         deposit_info: dep,
         credit_score: uChk.score,
         recommended_drivers: candidates,
+        designated_driver: designatedDriver ? { id: designatedDriver.id, name: designatedDriver.name } : null,
         dispatch_status: order.dispatch_status,
         dispatch_message: dispatchResult.message || order.dispatch_reason,
-        distance_message: '腾讯地图按最近可用司机预估，指派后将按实际司机重新规划驾车路线'
-      }, message: '下单成功，请立即支付押金后订单进入派单池（押金' + dep.deposit + '元）'
+        distance_message: designatedDriver
+          ? '距离按所选司机当前位置计算，支付押金后该单直接派给他，不再走平台派单'
+          : '腾讯地图按最近可用司机预估，指派后将按实际司机重新规划驾车路线'
+      }, message: designatedDriver
+        ? '下单成功，支付押金后该单将直接派给所选司机（押金' + dep.deposit + '元）'
+        : '下单成功，请立即支付押金后订单进入派单池（押金' + dep.deposit + '元）'
     });
   });
 
@@ -198,17 +277,38 @@ module.exports = function(authMiddleware, upload) {
     try {
       const pickupLocation = locationPricing.normalizeLocation(pickupLat, pickupLng);
       const settings = dispatch.readSettings();
-      const nearest = pickupLocation
-        ? await locationPricing.findNearestAvailableDriver(
-          pickupLocation.lat,
-          pickupLocation.lng,
-          {
-            maxDistanceKm: settings.maxDistanceKm,
-            maxCandidates: settings.maxCandidates,
-            allowBusy: settings.allowBusy
+      // 指定司机：按该司机当前位置算路预估，保证下单页价格与最终接单司机一致
+      const designatedRaw = req.body.driverId != null ? req.body.driverId : req.body.driver_id;
+      const designatedId = designatedRaw == null || designatedRaw === '' ? null : Number(designatedRaw);
+      let nearest = null;
+      if (pickupLocation) {
+        if (designatedId !== null) {
+          const driver = Number.isFinite(designatedId)
+            ? (db.data.drivers || []).find(item => Number(item.id) === designatedId)
+            : null;
+          if (!driver || !locationPricing.normalizeLocation(driver.lat, driver.lng)) {
+            return res.json({ code: 1, message: '所选司机位置不可用，请返回首页重新选择' });
           }
-        )
-        : null;
+          const route = await locationPricing.getTencentDrivingRoute(
+            driver.lat,
+            driver.lng,
+            pickupLocation.lat,
+            pickupLocation.lng,
+            { accuracy: driver.location_accuracy }
+          );
+          nearest = { driver, ...route };
+        } else {
+          nearest = await locationPricing.findNearestAvailableDriver(
+            pickupLocation.lat,
+            pickupLocation.lng,
+            {
+              maxDistanceKm: settings.maxDistanceKm,
+              maxCandidates: settings.maxCandidates,
+              allowBusy: settings.allowBusy
+            }
+          );
+        }
+      }
       const distanceKm = nearest ? nearest.distanceKm : 0;
       const price = calculatePrice(
         vehicleType,
@@ -243,7 +343,9 @@ module.exports = function(authMiddleware, upload) {
         route_policy: nearest ? nearest.policy : null,
         route_request_id: nearest ? nearest.requestId : '',
         distance_message: nearest
-          ? '腾讯地图驾车路线预估，最终以实际指派司机重新算路为准'
+          ? (designatedId !== null
+            ? '按所选司机当前位置预估，支付押金后该单直接派给他'
+            : '腾讯地图驾车路线预估，最终以实际指派司机重新算路为准')
           : locationPricing.getDriverAvailabilityMessage(
             pickupLocation && pickupLocation.lat,
             pickupLocation && pickupLocation.lng,
@@ -254,6 +356,12 @@ module.exports = function(authMiddleware, upload) {
           ),
         base_distance_km: Number(price.baseDistance || 0),
         extra_per_km: Number(price.extraPerKm || 0),
+        // 电量计价展示（基础电量含在基础价内，超出按 extra_kwh_price 元/度）
+        base_kwh: Number(price.baseKwh || 0),
+        extra_kwh_price: Number(price.extraKwhPrice || 0),
+        charging_kwh: Number(price.chargingKwh || 0),
+        extra_kwh: Number(price.extraKwh || 0),
+        kwh_fee: Number(price.kwhFee || 0),
         vehicle_type: price.vehicleType || vehicleType,
         vehicle_name: price.vehicleName || ''
       };
@@ -327,6 +435,21 @@ module.exports = function(authMiddleware, upload) {
       );
       db.prepare('UPDATE orders SET deposit_status = ? WHERE id = ?').run('refunded', order.id);
       refundInfo = { refund_no: refundNo, refund_amount: order.deposit_amount };
+    }
+
+    // 防御性返还：若该单已使用积分抵扣（正常流程尾款抵扣发生在完单后，取消时通常为0），原样返还
+    if (Number(order.point_used || 0) > 0) {
+      try {
+        require('../utils/points').refundPoints(
+          req.user.id,
+          Number(order.point_used),
+          `订单${order.order_no}取消，积分返还`,
+          order.id
+        );
+        db.prepare('UPDATE orders SET point_used = 0, point_discount_amount = 0 WHERE id = ?').run(order.id);
+      } catch (e) {
+        console.error('取消订单积分返还失败:', e.message);
+      }
     }
 
     res.json({ code: 0, message: '订单已取消', data: { refund: refundInfo } });

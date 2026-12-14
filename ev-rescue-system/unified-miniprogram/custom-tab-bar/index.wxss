@@ -136,6 +136,42 @@
   box-sizing: border-box;
 }
 
+/* 商城 Tab：购物袋造型（提手 + 袋身） */
+.icon-mall .icon-shape {
+  position: absolute;
+  left: 7rpx;
+  bottom: 3rpx;
+  width: 28rpx;
+  height: 26rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 4rpx 4rpx 7rpx 7rpx;
+  box-sizing: border-box;
+}
+
+.icon-mall::before {
+  content: '';
+  position: absolute;
+  top: 5rpx;
+  left: 14rpx;
+  width: 14rpx;
+  height: 10rpx;
+  border: 3rpx solid currentColor;
+  border-bottom: none;
+  border-radius: 10rpx 10rpx 0 0;
+  box-sizing: border-box;
+}
+
+.icon-mall::after {
+  content: '';
+  position: absolute;
+  bottom: 12rpx;
+  left: 20rpx;
+  width: 4rpx;
+  height: 4rpx;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 .icon-mine .icon-shape {
   position: absolute;
   left: 4rpx;

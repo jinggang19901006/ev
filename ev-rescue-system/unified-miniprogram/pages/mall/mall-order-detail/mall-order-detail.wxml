@@ -1,0 +1,75 @@
+<!-- pages/mall/mall-order-detail/mall-order-detail.wxml -->
+<view wx:if="{{order}}" class="detail-page">
+  <!-- 状态横幅 -->
+  <view class="status-banner status-{{order.status}}">
+    <view class="status-text">{{order.status_text}}</view>
+    <view class="status-tip">{{statusTip}}</view>
+  </view>
+
+  <!-- 收货信息 -->
+  <view class="card address-card">
+    <view class="addr-icon">📍</view>
+    <view class="addr-body">
+      <view class="addr-line1">
+        <text class="addr-name">{{order.receiver.name}}</text>
+        <text class="addr-phone">{{order.receiver.phone}}</text>
+      </view>
+      <view class="addr-line2">{{regionText}}{{order.receiver.detail}}</view>
+    </view>
+  </view>
+
+  <!-- 物流 -->
+  <view wx:if="{{order.tracking_no}}" class="card track-card" bindtap="copyTracking">
+    <view class="track-row">
+      <text class="track-label">物流公司</text>
+      <text class="track-val">{{order.shipping_company || '快递'}}</text>
+    </view>
+    <view class="track-row">
+      <text class="track-label">物流单号</text>
+      <text class="track-val link">{{order.tracking_no}}（点击复制）</text>
+    </view>
+    <view wx:if="{{order.ship_time}}" class="track-row">
+      <text class="track-label">发货时间</text>
+      <text class="track-val">{{order.ship_time}}</text>
+    </view>
+  </view>
+
+  <!-- 商品 -->
+  <view class="card goods-card">
+    <view class="goods-item" wx:for="{{order.items}}" wx:key="product_id" data-id="{{item.product_id}}" bindtap="goProduct">
+      <image class="goods-img" src="{{item.coverUrl}}" mode="aspectFill" />
+      <view class="goods-info">
+        <view class="goods-name">{{item.name}}</view>
+        <view class="goods-meta">
+          <text class="goods-price">¥{{item.priceText}}</text>
+          <text class="goods-qty">×{{item.quantity}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 金额 -->
+  <view class="card amount-card">
+    <view class="amount-row"><text>商品金额</text><text>¥{{order.goodsText}}</text></view>
+    <view class="amount-row"><text>运费</text><text>¥{{order.freightText}}</text></view>
+    <view class="amount-row total"><text>实付款</text><text class="pay-amount">¥{{order.payText}}</text></view>
+    <view wx:if="{{order.remark}}" class="amount-row"><text>备注</text><text class="remark">{{order.remark}}</text></view>
+  </view>
+
+  <!-- 订单信息 -->
+  <view class="card meta-card">
+    <view class="meta-row"><text>订单编号</text><text class="link" bindtap="copyOrderNo">{{order.order_no}}</text></view>
+    <view class="meta-row"><text>下单时间</text><text>{{order.created_at}}</text></view>
+    <view wx:if="{{order.pay_time}}" class="meta-row"><text>支付时间</text><text>{{order.pay_time}}</text></view>
+    <view wx:if="{{order.complete_time}}" class="meta-row"><text>完成时间</text><text>{{order.complete_time}}</text></view>
+    <view wx:if="{{order.cancel_reason}}" class="meta-row"><text>取消原因</text><text>{{order.cancel_reason}}</text></view>
+  </view>
+
+  <!-- 底部操作 -->
+  <view class="action-bar">
+    <button wx:if="{{order.status === 'pending_pay'}}" class="btn-ghost" bindtap="onCancel">取消订单</button>
+    <button wx:if="{{order.status === 'pending_pay'}}" class="btn-solid" bindtap="onPay">立即支付</button>
+    <button wx:if="{{order.status === 'shipped'}}" class="btn-solid" bindtap="onConfirm">确认收货</button>
+    <button wx:if="{{order.status === 'shipped'}}" class="btn-ghost" bindtap="copyTracking">查看物流</button>
+  </view>
+</view>

@@ -1,14 +1,21 @@
-/* pages/auth-entry/auth-entry.wxss — 1:1 老 driver login 样式 + 身份 2 选 1 追加 + .btn 统一兜底 */
+/* pages/auth-entry/auth-entry.wxss
+   新版登录入口：品牌区 + 身份双卡 + 微信手机号快捷登录
+   设计规范：复用 app.wxss 全局变量，实色渐变卡片（不依赖 backdrop-filter），
+   flex 布局不使用 gap（兼容旧基础库），button 深度重置防原生样式穿透 */
+
 .login-page {
   min-height: 100vh;
-  background: linear-gradient(180deg, #0a1628 0%, #0d1b2e 50%, #0a1628 100%);
+  background:
+    radial-gradient(900rpx 500rpx at 85% -10%, rgba(245, 158, 11, 0.10), transparent 60%),
+    radial-gradient(700rpx 460rpx at -10% 30%, rgba(0, 212, 255, 0.08), transparent 60%),
+    linear-gradient(180deg, #0a1628 0%, #0d1b2e 55%, #0a1628 100%);
   position: relative;
-  overflow: hidden;
   padding: 0 48rpx;
   padding-bottom: 80rpx;
+  box-sizing: border-box;
 }
 
-/* ===== 背景装饰（3 圆：橙/青/橙 radial-gradient） ===== */
+/* ===== 背景装饰圆 ===== */
 .bg-decoration {
   position: absolute;
   top: 0;
@@ -17,6 +24,7 @@
   height: 600rpx;
   overflow: hidden;
   z-index: 0;
+  pointer-events: none;
 }
 
 .bg-circle {
@@ -50,294 +58,326 @@
   opacity: 0.05;
 }
 
-/* ===== Logo 区域（橙闪电方块 + 4 行标题） ===== */
+/* ===== 品牌区 ===== */
 .logo-section {
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 80rpx;
-  padding-bottom: 60rpx;
+  padding-top: 96rpx;
+  padding-bottom: 64rpx;
 }
 
 .logo-icon {
-  width: 140rpx;
-  height: 140rpx;
-  border-radius: 36rpx;
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: 32rpx;
+  background: linear-gradient(145deg, #fbbf24 0%, #f59e0b 45%, #d97706 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 16rpx 40rpx rgba(245, 158, 11, 0.4);
-  margin-bottom: 32rpx;
+  box-shadow: 0 16rpx 40rpx rgba(245, 158, 11, 0.45), inset 0 2rpx 6rpx rgba(255, 255, 255, 0.25);
+  margin-bottom: 28rpx;
 }
 
 .logo-bolt {
-  font-size: 72rpx;
+  font-size: 64rpx;
   line-height: 1;
 }
 
 .logo-title {
-  font-size: 48rpx;
+  font-size: 44rpx;
   font-weight: 700;
   color: #e8eef5;
-  letter-spacing: 4rpx;
-  margin-bottom: 12rpx;
+  letter-spacing: 6rpx;
+  margin-bottom: 14rpx;
 }
 
 .logo-subtitle {
-  font-size: 26rpx;
+  font-size: 24rpx;
   color: #8b9bb0;
-  margin-bottom: 8rpx;
+  letter-spacing: 1rpx;
 }
 
-.logo-region {
-  font-size: 22rpx;
-  color: #f59e0b;
-  background: rgba(245, 158, 11, 0.1);
-  padding: 6rpx 24rpx;
-  border-radius: 20rpx;
-  border: 1rpx solid rgba(245, 158, 11, 0.2);
-}
-
-/* ===== 表单玻璃卡片 ===== */
-.form-section {
+/* ===== 主卡片（实色渐变，弱网/旧基础库也清晰可见） ===== */
+.entry-card {
   position: relative;
   z-index: 1;
-  background: linear-gradient(135deg, rgba(17, 36, 65, 0.8) 0%, rgba(13, 27, 46, 0.8) 100%);
-  border-radius: 32rpx;
-  padding: 48rpx 40rpx;
+  background: linear-gradient(160deg, #13294a 0%, #0e1d34 100%);
+  border-radius: 28rpx;
+  padding: 40rpx 32rpx 36rpx;
   border: 1rpx solid #1e3556;
-  backdrop-filter: blur(20rpx);
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.35);
 }
 
-.form-title {
-  font-size: 36rpx;
-  font-weight: 700;
-  color: #e8eef5;
-  margin-bottom: 40rpx;
-  text-align: center;
-}
-
-/* ===== 【唯一新增】身份 2 选 1（radio-group 双卡片） ===== */
-.role-selection {
-  margin-bottom: 36rpx;
-}
-
-.role-label {
-  font-size: 28rpx;
-  color: #8b9bb0;
-  margin-bottom: 20rpx;
-  padding-left: 8rpx;
-}
-
-.role-radio-group {
-  display: flex;
-  flex-direction: column;
-  gap: 16rpx;
-}
-
-.role-radio-item {
-  display: flex;
-  align-items: center;
-  padding: 24rpx;
-  background: rgba(255, 255, 255, 0.03);
-  border: 2rpx solid #1e3556;
-  border-radius: 20rpx;
-  transition: all 0.2s ease;
-}
-
-.role-radio-item.active.user {
-  border-color: #00d4ff;
-  background: linear-gradient(135deg, rgba(0, 212, 255, 0.08) 0%, rgba(13, 27, 46, 0.6) 100%);
-  box-shadow: 0 0 20rpx rgba(0, 212, 255, 0.2);
-}
-
-.role-radio-item.active.driver {
-  border-color: #f59e0b;
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(13, 27, 46, 0.6) 100%);
-  box-shadow: 0 0 20rpx rgba(245, 158, 11, 0.2);
-}
-
-.role-radio-icon {
-  width: 80rpx;
-  height: 80rpx;
-  border-radius: 20rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 40rpx;
-  margin-right: 20rpx;
-  background: rgba(255, 255, 255, 0.05);
-  flex-shrink: 0;
-}
-
-.role-radio-icon.user-icon {
-  background: rgba(0, 212, 255, 0.12);
-  border: 1rpx solid rgba(0, 212, 255, 0.3);
-}
-
-.role-radio-icon.driver-icon {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1rpx solid rgba(245, 158, 11, 0.3);
-}
-
-.role-radio-text {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-}
-
-.role-radio-name {
+.card-title {
   font-size: 30rpx;
   font-weight: 600;
   color: #e8eef5;
-}
-
-.role-radio-desc {
-  font-size: 22rpx;
-  color: #5a6a7a;
-}
-
-.role-radio-dot {
-  flex-shrink: 0;
-  transform: scale(1.1);
-}
-
-/* ===== 输入框组 ===== */
-.placeholder {
-  color: #5a6a7a;
-}
-
-.input-group {
   margin-bottom: 28rpx;
+  padding-left: 4rpx;
 }
 
-.input-label {
-  display: block;
-  font-size: 26rpx;
-  color: #8b9bb0;
-  margin-bottom: 16rpx;
-  padding-left: 8rpx;
-}
-
-.input-field {
-  width: 100%;
-  height: 96rpx;
-  padding: 0 28rpx;
-  background: rgba(255, 255, 255, 0.05);
-  border: 2rpx solid #1e3556;
-  border-radius: 16rpx;
-  color: #e8eef5;
-  font-size: 30rpx;
-  box-sizing: border-box;
-  transition: all 0.2s ease;
-}
-
-.input-error {
-  border-color: #ef4444 !important;
-  background: rgba(239, 68, 68, 0.05);
-}
-
-.error-text {
-  display: block;
-  color: #ef4444;
-  font-size: 24rpx;
-  margin-top: 12rpx;
-  padding-left: 8rpx;
-}
-
-/* ===== 按钮通用（老双端共用统一兜底） ===== */
-.btn {
-  height: 96rpx;
-  line-height: 96rpx;
-  border-radius: 16rpx;
-  font-size: 30rpx;
-  border: none;
-  font-weight: 500;
-  padding: 0;
-  box-sizing: border-box;
-  transition: opacity 0.2s ease, transform 0.1s ease;
-}
-
-.btn::after {
-  border: none;
-}
-
-.btn:active {
-  transform: scale(0.98);
-}
-
-.btn-lg {
-  height: 96rpx;
-  line-height: 96rpx;
-}
-
-.btn-primary {
-  color: #fff;
-  background: linear-gradient(90deg, #f59e0b 0%, #d97706 100%);
-  box-shadow: 0 8rpx 24rpx rgba(245, 158, 11, 0.3);
-}
-
-.btn-wx {
-  color: #fff;
-  background: linear-gradient(90deg, #07c160 0%, #06ad56 100%);
-  box-shadow: 0 8rpx 24rpx rgba(7, 193, 96, 0.25);
-}
-
-.btn-outline {
-  color: #8b9bb0;
-  background: transparent;
-  border: 2rpx solid #2a4566 !important;
-  box-sizing: border-box;
-}
-
-.btn-disabled {
-  opacity: 0.55 !important;
-  box-shadow: none !important;
-  transform: none !important;
-}
-
-.wx-icon {
+.card-title::before {
+  content: '';
   display: inline-block;
-  margin-right: 12rpx;
+  width: 8rpx;
+  height: 28rpx;
+  border-radius: 4rpx;
+  background: linear-gradient(180deg, #00d4ff, #0891b2);
+  margin-right: 14rpx;
+  vertical-align: -4rpx;
 }
 
-.login-btn {
-  width: 100%;
-  margin-top: 16rpx;
+/* ===== 身份双卡（不用 gap，兄弟元素 margin 兜底） ===== */
+.role-grid {
+  display: flex;
+  flex-direction: row;
+  margin-bottom: 40rpx;
+}
+
+.role-card {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  padding: 30rpx 12rpx 26rpx;
+  background: rgba(255, 255, 255, 0.04);
+  border: 2rpx solid #1e3556;
+  border-radius: 20rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.role-card + .role-card {
+  margin-left: 20rpx;
+}
+
+.role-card-hover {
+  opacity: 0.85;
+}
+
+.role-card.active.user {
+  border-color: #00d4ff;
+  background: linear-gradient(170deg, rgba(0, 212, 255, 0.14) 0%, rgba(0, 212, 255, 0.04) 100%);
+  box-shadow: 0 0 24rpx rgba(0, 212, 255, 0.25);
+}
+
+.role-card.active.driver {
+  border-color: #f59e0b;
+  background: linear-gradient(170deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.04) 100%);
+  box-shadow: 0 0 24rpx rgba(245, 158, 11, 0.25);
+}
+
+.role-emoji {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 44rpx;
+  margin-bottom: 16rpx;
 }
 
-/* ===== 提示 ===== */
-.login-tips {
-  display: flex;
-  justify-content: center;
-  margin-top: 32rpx;
+.role-card.active.user .role-emoji {
+  background: rgba(0, 212, 255, 0.16);
+}
+
+.role-card.active.driver .role-emoji {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.role-name {
+  font-size: 29rpx;
+  font-weight: 600;
+  color: #e8eef5;
+  margin-bottom: 8rpx;
+}
+
+.role-desc {
+  font-size: 20rpx;
+  color: #7a8ba0;
   text-align: center;
 }
 
-.tip-text {
+.role-check {
+  position: absolute;
+  top: -2rpx;
+  right: -2rpx;
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 0 20rpx 0 18rpx;
+  background: #00d4ff;
+  color: #06121f;
   font-size: 24rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 6rpx;
+  padding-bottom: 4rpx;
+  box-sizing: border-box;
+}
+
+.role-card.active.driver .role-check {
+  background: #f59e0b;
+}
+
+/* ===== 微信手机号按钮（深度重置微信原生 button） ===== */
+.wx-phone-btn {
+  width: 100%;
+  height: 96rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 48rpx;
+  background: linear-gradient(90deg, #09c765 0%, #06ad56 100%);
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: 600;
+  line-height: 96rpx;
+  white-space: nowrap;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  box-shadow: 0 10rpx 28rpx rgba(7, 193, 96, 0.35);
+  transition: transform 0.12s ease, opacity 0.2s ease;
+}
+
+.wx-phone-btn::after {
+  border: none;
+}
+
+.wx-phone-btn-hover {
+  transform: scale(0.98);
+  opacity: 0.92;
+}
+
+.btn-disabled {
+  opacity: 0.6 !important;
+  box-shadow: none !important;
+}
+
+.wx-mark {
+  font-size: 22rpx;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 8rpx;
+  padding: 4rpx 10rpx;
+  margin-right: 12rpx;
+  line-height: 1.4;
+}
+
+.btn-text {
+  font-size: 30rpx;
+}
+
+.btn-spinner {
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  border: 4rpx solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  animation: spin 0.9s linear infinite;
+  margin-right: 14rpx;
+}
+
+.phone-hint {
+  text-align: center;
+  font-size: 21rpx;
   color: #5a6a7a;
+  margin-top: 20rpx;
   line-height: 1.6;
 }
 
-/* pulse 动画兜底（老 UI 部分 warning-dot 使用） */
-.pulse {
-  animation: pulse 1.4s ease-in-out infinite;
+/* ===== 协议 ===== */
+.agreement {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  margin-top: 28rpx;
+  padding: 0 4rpx;
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+.agree-check {
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  border: 2rpx solid #3a557a;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  margin-right: 12rpx;
+  margin-top: 4rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+  color: #06121f;
 }
 
-/* spin 加载动画兜底（老页面通用） */
+.agree-check.checked {
+  background: #00d4ff;
+  border-color: #00d4ff;
+  font-weight: 700;
+}
+
+.agree-text {
+  font-size: 22rpx;
+  color: #7a8ba0;
+  line-height: 1.7;
+  flex: 1;
+}
+
+.agree-link {
+  color: #00d4ff;
+}
+
+/* ===== 游客入口 ===== */
+.guest-entry {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  margin-top: 40rpx;
+  font-size: 25rpx;
+  color: #6b7d92;
+  padding: 16rpx 0;
+}
+
+/* ===== 启动会话恢复遮罩 ===== */
+.session-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #0a1628;
+}
+
+.session-spinner {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  border: 6rpx solid rgba(0, 212, 255, 0.18);
+  border-top-color: #00d4ff;
+  animation: spin 0.9s linear infinite;
+}
+
+.session-text {
+  font-size: 28rpx;
+  color: #8fa3bd;
+  letter-spacing: 2rpx;
+}
+
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

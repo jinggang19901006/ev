@@ -5,7 +5,7 @@
     <view class="nav-bar" style="height: {{navBarHeight}}px; padding-right: {{navRightPadding}}px;">
       <view class="nav-title">
         <text class="nav-title-text">订单大厅</text>
-        <view class="nav-subtitle">绵阳 · 充电救援</view>
+        <view class="nav-subtitle">绵阳 · 汇援充电救援</view>
       </view>
       <!-- 上线/下线开关 -->
       <view class="status-toggle {{toggling ? 'toggling' : ''}}" bindtap="onToggleStatus">
@@ -67,7 +67,10 @@
       <view wx:if="{{activeOrder}}" class="active-order-card" bindtap="onGoToActiveOrder">
         <view class="busy-icon">🔧</view>
         <view class="busy-info">
-          <text class="busy-title">正在服务中</text>
+          <view class="busy-title-row">
+            <text class="busy-title">正在服务中</text>
+            <text wx:if="{{activeOrder.isHighway}}" class="busy-highway-tag">高速救援</text>
+          </view>
           <text class="busy-desc">{{activeOrder.vehicleModel}} · {{activeOrder.plateNumber || '无牌'}}</text>
           <text class="busy-address">📍 {{activeOrder.address}}</text>
         </view>
@@ -166,6 +169,10 @@
 
           <!-- 充电信息标签 -->
           <view class="order-info-tags">
+            <view wx:if="{{item.isHighway}}" class="info-tag tag-highway">
+              <text class="tag-icon">🛣️</text>
+              <text class="tag-text">高速救援</text>
+            </view>
             <view wx:if="{{item.batteryLevel}}" class="info-tag tag-danger">
               <text class="tag-icon">🔋</text>
               <text class="tag-text">电量 {{item.batteryLevel}}%</text>

@@ -268,6 +268,20 @@
   font-weight: 700;
   color: #f59e0b;
 }
+.busy-title-row {
+  display: flex;
+  align-items: center;
+}
+.busy-highway-tag {
+  margin-left: 12rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1rpx solid rgba(245, 158, 11, 0.35);
+  border-radius: 8rpx;
+  padding: 2rpx 12rpx;
+}
 .busy-desc {
   font-size: 28rpx;
   color: #e8eef5;
@@ -488,6 +502,11 @@
   background: rgba(148, 163, 184, 0.1);
   color: #94a3b8;
   border: 1rpx solid rgba(148, 163, 184, 0.2);
+}
+.info-tag.tag-highway {
+  background: rgba(245, 158, 11, 0.12);
+  color: #f59e0b;
+  border: 1rpx solid rgba(245, 158, 11, 0.3);
 }
 .tag-icon { font-size: 20rpx; }
 .tag-text { font-size: 22rpx; }

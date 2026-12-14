@@ -48,6 +48,14 @@ Page({
 
   toggleAgree() { this.setData({ agree: !this.data.agree }); },
 
+  openTerms() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=terms' });
+  },
+
+  openPrivacy() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' });
+  },
+
   chooseAvatar(e) { this.setData({ avatar: e.detail.avatarUrl || '' }); },
 
   async onSendSms() {
@@ -56,8 +64,9 @@ Page({
     if (this.data.sending) return;
     this.setData({ sending: true, counter: 60 });
     try {
-      await api.sendSms(phone, 'register');
-      wx.showToast({ title: '验证码已发送(开发环境固定1234)', icon: 'none' });
+      const data = await api.sendSms(phone, 'register');
+      const tip = data && data.dev_code ? `开发模式验证码：${data.dev_code}` : '验证码已发送，请注意查收短信';
+      wx.showToast({ title: tip, icon: 'none' });
       const timer = setInterval(() => {
         const c = this.data.counter - 1;
         if (c <= 0) { clearInterval(this.data.timer); this.setData({ sending:false, counter:0, timer:null }); }

@@ -22,6 +22,7 @@
 .agree .box { width:34rpx; height:34rpx; border-radius:8rpx; border:2rpx solid #5b7597; color:#0a1628; text-align:center; line-height:34rpx; font-size:22rpx; font-weight:700; flex-shrink:0; background:#0a1628;}
 .agree .box.on { background: #00d4ff; border-color: #00d4ff; color:#fff; }
 .agree .txt { flex:1; color:#8aa0bf; font-size:24rpx; line-height:1.6;}
+.agree .txt .link { color:#00d4ff; }
 
 .btn { height:88rpx; line-height:88rpx; border-radius:14rpx; font-size:30rpx; border:none; padding:0; margin-bottom:16rpx; }
 .btn.primary { background: linear-gradient(90deg,#34d399,#10b981); color:#fff; font-weight:500;}

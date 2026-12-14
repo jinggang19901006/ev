@@ -29,6 +29,11 @@ Page({
     parkingFee: '',
     otherFee: '',
     otherFeeRemark: '',
+    // 实际补电量（度）与超电量费预览（订单快照 base_kwh/extra_kwh_price 为计价依据）
+    chargingKwh: '',
+    kwhFeePreview: '0.00',
+    baseKwh: 0,
+    extraKwhPrice: 0,
     driverIncome: 0,
     extraFeeTotal: '0.00'
   },
@@ -81,8 +86,11 @@ Page({
           beforePhoto,
           afterPhoto,
           afterPhotoFileId,
+          baseKwh: Number(orderData.base_kwh || 0),
+          extraKwhPrice: Number(orderData.extra_kwh_price || 0),
           loading: false
         });
+        this.updateKwhFeePreview();
         this.updateStepIndex();
       } else {
         this.setData({
@@ -123,13 +131,24 @@ Page({
       ? Number(order.driver_income)
       : Math.round(price * driverRate * 100) / 100;
 
+    const latitude = Number(order.pickup_lat != null ? order.pickup_lat : (order.latitude != null ? order.latitude : order.lat)) || 0;
+    const longitude = Number(order.pickup_lng != null ? order.pickup_lng : (order.longitude != null ? order.longitude : order.lng)) || 0;
+
     return {
       ...order,
       vehicleModel: vehicleTypeMap[rawType] || rawType || '未知车型',
       plateNumber: order.vehicle_plate || order.plateNumber || order.plate_number || order.licensePlate || '',
       address: order.pickup_address || order.address || order.location || order.pickupAddress || '未知地址',
-      latitude: Number(order.pickup_lat != null ? order.pickup_lat : (order.latitude != null ? order.latitude : order.lat)) || 0,
-      longitude: Number(order.pickup_lng != null ? order.pickup_lng : (order.longitude != null ? order.longitude : order.lng)) || 0,
+      latitude,
+      longitude,
+      mapMarkers: latitude && longitude ? [{
+        id: 1,
+        latitude,
+        longitude,
+        width: 32,
+        height: 32,
+        callout: { content: '救援地点', color: '#ffffff', bgColor: '#ff8a00', padding: 8, borderRadius: 8, display: 'ALWAYS' }
+      }] : [],
       price: price,
       driverIncome: driverIncome.toFixed(2),
       batteryLevel: order.battery_percent != null
@@ -330,8 +349,37 @@ Page({
     this.setData({ otherFeeRemark: e.detail.value });
   },
 
+  onChargingKwhInput(e) {
+    // 仅允许数字与一位小数点，上限 1000 度
+    let value = String(e.detail.value || '').replace(/[^\d.]/g, '');
+    const parts = value.split('.');
+    if (parts.length > 2) value = parts[0] + '.' + parts.slice(1).join('');
+    if (parts[1] && parts[1].length > 1) value = `${parts[0]}.${parts[1].slice(0, 1)}`;
+    if (parseFloat(value) > 1000) value = '1000';
+    this.setData({ chargingKwh: value });
+    this.updateKwhFeePreview();
+  },
+
+  /** 超电量费预览：max(0, 实际补电量 - 基础电量) × 超电量单价，与后端口径一致 */
+  updateKwhFeePreview() {
+    const kwh = parseFloat(this.data.chargingKwh);
+    if (!Number.isFinite(kwh)) {
+      this.setData({ kwhFeePreview: '0.00' });
+      return;
+    }
+    const over = Math.max(0, Math.round((kwh - Number(this.data.baseKwh || 0)) * 10) / 10);
+    const fee = Math.round(over * Number(this.data.extraKwhPrice || 0) * 100) / 100;
+    this.setData({ kwhFeePreview: fee.toFixed(2) });
+  },
+
   async onConfirmComplete() {
     if (this.data.processing) return;
+    // 实际补电量为完单必填项，确保超电量费有计算依据
+    const kwhNum = parseFloat(this.data.chargingKwh);
+    if (!Number.isFinite(kwhNum) || kwhNum < 0) {
+      wx.showToast({ title: '请录入实际补电量(度)', icon: 'none' });
+      return;
+    }
     this.setData({ processing: true });
     try {
       const highway_fee = parseFloat(this.data.highwayFee) || 0;
@@ -340,6 +388,7 @@ Page({
       const payload = {
         progress: 'completed',
         after_photo: this.data.afterPhotoFileId || this.data.afterPhoto,
+        charging_kwh: Math.round(kwhNum * 10) / 10,
         highway_fee,
         parking_fee,
         other_fee,

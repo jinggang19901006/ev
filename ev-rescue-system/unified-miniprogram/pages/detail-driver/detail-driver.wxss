@@ -279,6 +279,15 @@
   background: rgba(56, 189, 248, 0.08);
 }
 
+/* 救援位置地图 */
+.order-map {
+  width: 100%;
+  height: 320rpx;
+  margin: 20rpx 0 8rpx;
+  border-radius: 16rpx;
+  overflow: hidden;
+}
+
 .address-content {
   flex: 1;
   display: flex;
@@ -650,6 +659,35 @@
 
 .fee-placeholder {
   color: #5a6a7a;
+}
+
+/* 实际补电量录入 */
+.kwh-item {
+  padding: 20rpx 24rpx;
+  border-radius: 16rpx;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1rpx solid rgba(245, 158, 11, 0.28);
+}
+
+.fee-unit-right {
+  margin-right: 0;
+  margin-left: 8rpx;
+}
+
+.kwh-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  margin: 12rpx 4rpx 20rpx;
+  font-size: 22rpx;
+  color: #8b9bb0;
+  line-height: 1.5;
+}
+
+.kwh-preview {
+  color: #f59e0b;
+  font-weight: 700;
+  font-size: 24rpx;
 }
 
 /* 备注项 */

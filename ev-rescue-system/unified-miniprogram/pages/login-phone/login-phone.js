@@ -30,15 +30,16 @@ Page({
     this.setData({ [key]: e.detail.value });
   },
 
-  // 点击发送验证码（MVP短信mode=dev，后端固定返回1234，所有手机号通用）
+  // 点击发送验证码：生产环境走真实短信通道，开发环境后端可能返回 dev_code 提示
   async onSendSms() {
     const phone = (this.data.phone || '').trim();
     if (!/^1[3-9]\d{9}$/.test(phone)) return wx.showToast({ title: '手机号格式错误', icon: 'none' });
     if (this.data.sending) return;
     this.setData({ sending: true, counter: 60 });
     try {
-      await api.sendSms(phone, 'login');
-      wx.showToast({ title: '验证码已发送(开发环境固定1234)', icon: 'none' });
+      const data = await api.sendSms(phone, 'login');
+      const tip = data && data.dev_code ? `开发模式验证码：${data.dev_code}` : '验证码已发送，请注意查收短信';
+      wx.showToast({ title: tip, icon: 'none' });
       const timer = setInterval(() => {
         const c = this.data.counter - 1;
         if (c <= 0) {
@@ -68,23 +69,41 @@ Page({
         wx.reLaunch({ url: role === 'driver' ? '/pages/home-driver/home-driver' : '/pages/home-user/home-user' });
       }, 400);
     } catch (e) {
-      // 若后端返回 suggestNext=register 就跳到注册页
-      if (e.message && /suggestNext/i.test(e.message) === false && /未注册/.test(e.message) === true) {
-        wx.navigateTo({ url: `/pages/register-phone/register-phone?phone=${phone}&role=${role}` });
+      // 后端明确建议注册（手机号未注册 / 未开通该角色）→ 带手机号跳注册页，避免用户重复输入
+      const needRegister = e.suggestNext === 'register' || /尚未注册|请先注册|未开通/.test(e.message || '');
+      if (needRegister) {
+        wx.showToast({ title: '该身份尚未注册，即将跳转注册', icon: 'none' });
+        setTimeout(() => {
+          wx.redirectTo({ url: `/pages/register-phone/register-phone?phone=${encodeURIComponent(phone)}&role=${role}` });
+        }, 700);
       }
+      // 其它错误（验证码错误/网络异常）由 request 层统一 Toast，停留本页重试
     } finally {
       this.setData({ loading: false });
     }
   },
 
   onTapWxLogin() {
-    const role = this.data.role;
-    if (!this.data.wxCode) return wx.showToast({ title: '微信登录初始化中', icon: 'none' });
-    // 跳到 auth-entry 上的微信登录逻辑太复杂，直接调一下同接口
-    wx.navigateTo({ url: `/pages/auth-entry/auth-entry?role=${role}&_method=wx` });
+    // 微信一键登录逻辑在 auth-entry，返回上一页即可；非栈顶进入时兜底 reLaunch
+    wx.navigateBack({
+      fail: () => wx.reLaunch({ url: '/pages/auth-entry/auth-entry' })
+    });
   },
 
   goRegister() {
-    wx.redirectTo({ url: `/pages/register-phone/register-phone?phone=${this.data.phone}&role=${this.data.role}` });
+    // 手机号可为空（用户可能尚未输入），注册页自带手机号输入框
+    const phone = (this.data.phone || '').trim();
+    const query = phone
+      ? `?phone=${encodeURIComponent(phone)}&role=${this.data.role}`
+      : `?role=${this.data.role}`;
+    wx.redirectTo({ url: `/pages/register-phone/register-phone${query}` });
+  },
+
+  openTerms() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=terms' });
+  },
+
+  openPrivacy() {
+    wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' });
   }
 });

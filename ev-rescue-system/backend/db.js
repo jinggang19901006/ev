@@ -33,7 +33,15 @@ class JSONDatabase {
       // ------- 新增表：司机等级与订单分配 -------
       driver_levels: [],      // 司机服务等级字典表（V1-V7，等级系数、准入门槛）
       // ------- 新增表：订单分配调度 -------
-      dispatch_logs: []       // 智能派单日志表（推荐列表、最终选择人、是否手动指派）
+      dispatch_logs: [],      // 智能派单日志表（推荐列表、最终选择人、是否手动指派）
+      // ------- 新增表：用户积分（签到营销积分，区别于 0-100 的信用积分）-------
+      point_accounts: [],     // 用户积分账户（余额、累计获得/消耗、连续签到天数、最后签到日）
+      point_records: [],     // 积分变动流水（签到/签到里程碑/下单抵扣/退款返还/管理员调整）
+      sign_records: [],      // 每日签到记录（用户+自然日唯一，连续天数、当日得分）
+      // ------- 商城模块（后台 mall_enabled 控制前端入口，关闭后仅隐藏入口不删数据）-------
+      mall_products: [],     // 商品表（上下架状态、库存、销量、轮播图、富文本详情）
+      mall_orders: [],       // 商城订单表（商品快照、收货快照、物流、支付/发货/确认状态机）
+      mall_addresses: []     // 用户收货地址表（一个用户多个地址，is_default 唯一默认）
     };
     this.emptyData = JSON.parse(JSON.stringify(this.data));
     this.counters = {};
@@ -136,12 +144,20 @@ class JSONDatabase {
     // 1. 定价配置种子
     if (this.data.pricing_config.length === 0) {
       // 定价统一：基础里程 5km 内一口价，超出按 km 加收（与 pricing.js calculatePrice FALLBACK 完全对齐）
+      // 电量：基础补电量 5 度已含在基础价内，实际补电超出部分按 extra_kwh_price 元/度加收
       this.data.pricing_config = [
-        { id: 1, vehicle_type: 'small',  vehicle_name: '小型轿车(A级)', day_price: 168, night_price: 198, base_distance_km: 5, extra_per_km: 6,  is_active: 1 },
-        { id: 2, vehicle_type: 'medium', vehicle_name: '中型轿车/SUV',   day_price: 238, night_price: 268, base_distance_km: 5, extra_per_km: 7,  is_active: 1 },
-        { id: 3, vehicle_type: 'large',  vehicle_name: '大型车(MPV)',    day_price: 328, night_price: 368, base_distance_km: 5, extra_per_km: 10, is_active: 1 }
+        { id: 1, vehicle_type: 'small',  vehicle_name: '小型轿车(A级)', day_price: 168, night_price: 198, base_distance_km: 5, extra_per_km: 6,  base_kwh: 5, extra_kwh_price: 8,  is_active: 1 },
+        { id: 2, vehicle_type: 'medium', vehicle_name: '中型轿车/SUV',   day_price: 238, night_price: 268, base_distance_km: 5, extra_per_km: 7,  base_kwh: 5, extra_kwh_price: 10, is_active: 1 },
+        { id: 3, vehicle_type: 'large',  vehicle_name: '大型车(MPV)',    day_price: 328, night_price: 368, base_distance_km: 5, extra_per_km: 10, base_kwh: 5, extra_kwh_price: 12, is_active: 1 }
       ];
       this.counters.pricing_config = 3;
+    }
+    // 1.1 旧定价数据迁移：补齐基础电量/超电量单价字段
+    const KWH_FALLBACK = { small: { base_kwh: 5, extra_kwh_price: 8 }, medium: { base_kwh: 5, extra_kwh_price: 10 }, large: { base_kwh: 5, extra_kwh_price: 12 } };
+    for (const cfg of this.data.pricing_config) {
+      const fb = KWH_FALLBACK[cfg.vehicle_type] || { base_kwh: 5, extra_kwh_price: 10 };
+      if (cfg.base_kwh === undefined || cfg.base_kwh === null) { cfg.base_kwh = fb.base_kwh; }
+      if (cfg.extra_kwh_price === undefined || cfg.extra_kwh_price === null) { cfg.extra_kwh_price = fb.extra_kwh_price; }
     }
     // 2. 管理员账号种子
     if (this.data.admins.length === 0) {
@@ -171,8 +187,10 @@ class JSONDatabase {
       { key: 'pay_on_time_bonus_score', value: '2', description: '完成服务后24h内支付加信用积分' },
       { key: 'credit_min_to_order', value: '60', description: '信用分低于此值禁止下单（需先补交欠款+恢复积分）' },
       { key: 'unpaid_pay_timeout_hours', value: '24', description: '订单完成后多少小时未支付判定为逃单' },
-      // ---- 短信/微信认证配置（MVP使用开发验证码1234） ----
-      { key: 'sms_mode', value: 'dev', description: '短信模式：dev=开发固定1234，prod=阿里云短信' },
+      // ---- 短信/微信认证配置（prod 走腾讯云短信，密钥走环境变量不入库） ----
+      { key: 'sms_mode', value: 'dev', description: '短信模式：dev=开发固定1234，prod=腾讯云短信真实下发（环境变量SMS_MODE可覆盖）' },
+      { key: 'sms_resend_seconds', value: '60', description: '同一手机号验证码重发间隔（秒）' },
+      { key: 'sms_daily_limit', value: '10', description: '同一手机号每日验证码发送上限（条）' },
       { key: 'wx_appid', value: '', description: '微信小程序AppID（生产环境必填）' },
       { key: 'wx_appsecret', value: '', description: '微信小程序AppSecret（生产环境必填）' },
       { key: 'wx_merchant_id', value: '', description: '微信支付商户号（生产环境必填）' },
@@ -189,7 +207,16 @@ class JSONDatabase {
       { key: 'dispatch_level_weight', value: '0.2', description: '派单权重-服务等级(V系数)' },
       { key: 'dispatch_order_weight', value: '0.15', description: '派单权重-接单量(近7日，饥饿式分配)' },
       { key: 'dispatch_max_candidates', value: '10', description: '派单候选司机最大数量' },
-      { key: 'dispatch_max_distance_km', value: '30', description: '派单最大半径(公里)' }
+      { key: 'dispatch_max_distance_km', value: '30', description: '派单最大半径(公里)' },
+      // ---- 签到与营销积分配置 ----
+      { key: 'points_enabled', value: '1', description: '是否启用签到积分：1启用，0停用' },
+      { key: 'sign_base_points', value: '5', description: '每日签到基础奖励积分' },
+      { key: 'sign_tier_rules', value: '[{"day":7,"bonus":30,"name":"连续签到7天"},{"day":14,"bonus":80,"name":"连续签到14天"}]', description: '连续签到里程碑奖励JSON：day=连续天数，bonus=当日额外积分' },
+      { key: 'points_deduct_enabled', value: '1', description: '是否允许下单/支付时积分抵扣：1允许，0不允许' },
+      { key: 'points_rate', value: '100', description: '积分抵扣汇率：多少积分抵1元，如100=100积分抵1元' },
+      { key: 'points_max_deduct_ratio', value: '0.3', description: '单笔订单积分最高抵扣比例(0-1)，如0.3=最多抵订单金额30%' },
+      // ---- 商城模块配置 ----
+      { key: 'mall_enabled', value: '0', description: '商城模块开关：1=前端展示商城Tab，0=关闭（数据保留，仅隐藏入口）' }
     ];
     const existingKeys = new Set((this.data.system_config || []).map(c => c.key));
     let cfgAdded = false;
@@ -309,6 +336,18 @@ class JSONDatabase {
         if (o.route_toll === undefined) { o.route_toll = null; schemaModified = true; }
         if (o.route_policy === undefined) { o.route_policy = null; schemaModified = true; }
         if (o.route_request_id === undefined) { o.route_request_id = ''; schemaModified = true; }
+        // 电量计价字段（基础电量快照、超电量单价、实际补电量、超电量费用）
+        if (o.base_kwh === undefined) { o.base_kwh = 0; schemaModified = true; }
+        if (o.extra_kwh_price === undefined) { o.extra_kwh_price = 0; schemaModified = true; }
+        if (o.charging_kwh === undefined) { o.charging_kwh = 0; schemaModified = true; }
+        if (o.kwh_fee === undefined) { o.kwh_fee = 0; schemaModified = true; }
+        // 积分抵扣字段（使用积分数量、抵扣金额）
+        if (o.point_used === undefined) { o.point_used = 0; schemaModified = true; }
+        if (o.point_discount_amount === undefined) { o.point_discount_amount = 0; schemaModified = true; }
+        // 救援类型（road 道路救援 / highway 高速救援），历史订单一律按道路救援回填
+        if (o.rescue_type === undefined) { o.rescue_type = 'road'; schemaModified = true; }
+        // 用户下单时指定的司机（非空则跳过平台派单，直接派给该司机）
+        if (o.designated_driver_id === undefined) { o.designated_driver_id = null; schemaModified = true; }
       }
     }
     // 8. 为已有 service_cards 补充字段（车辆类型映射+面额+绑定用户+分配记录）
@@ -476,8 +515,8 @@ class PreparedStatement {
     const defaults = {
       users: { phone: '', nickname: '微信用户', avatar: '', total_orders: 0, total_spent: 0 },
       drivers: { status: 'offline', approved: 1, rating: 5.0, rating_count: 0, total_orders: 0, total_earnings: 0, wallet_balance: 0, level_id: 1, accept_count_7d: 0, last_order_at: null, lat: null, lng: null, location_updated_at: null, location_accuracy: null, id_card_no: '' },
-      orders: { status: 'pending', payment_status: 'unpaid', dashboard_off: 0, distance_km: 0, distance_source: 'unavailable', distance_is_estimate: 1, distance_calculated_at: null, pricing_driver_id: null, driver_start_lat: null, driver_start_lng: null, route_duration_minutes: null, route_toll: null, route_policy: null, route_request_id: '', base_price: 0, distance_fee: 0, extra_fee: 0, total_price: 0, is_night: 0, user_rating: null, user_comment: '', deposit_amount: 0, deposit_status: 'none', final_pay_amount: 0, card_discount_amount: 0, use_card_id: null, dispatch_mode: 'manual', dispatch_candidates: '', dispatch_status: 'waiting', dispatch_reason: '', assigned_at: null, settlement_status: 'unsettled', settled_at: null, user_confirmed_at: null },
-      pricing_config: { is_active: 1, base_distance_km: 5, extra_per_km: 7 },
+      orders: { status: 'pending', payment_status: 'unpaid', dashboard_off: 0, distance_km: 0, distance_source: 'unavailable', distance_is_estimate: 1, distance_calculated_at: null, pricing_driver_id: null, driver_start_lat: null, driver_start_lng: null, route_duration_minutes: null, route_toll: null, route_policy: null, route_request_id: '', base_price: 0, distance_fee: 0, extra_fee: 0, total_price: 0, is_night: 0, user_rating: null, user_comment: '', deposit_amount: 0, deposit_status: 'none', final_pay_amount: 0, card_discount_amount: 0, use_card_id: null, dispatch_mode: 'manual', dispatch_candidates: '', dispatch_status: 'waiting', dispatch_reason: '', assigned_at: null, settlement_status: 'unsettled', settled_at: null, user_confirmed_at: null, base_kwh: 0, extra_kwh_price: 0, charging_kwh: 0, kwh_fee: 0, point_used: 0, point_discount_amount: 0 },
+      pricing_config: { is_active: 1, base_distance_km: 5, extra_per_km: 7, base_kwh: 5, extra_kwh_price: 10 },
       service_cards: { total_uses: 1, used_count: 0, status: 'unused', vehicle_type: 'small', price: 0, allocated_by: null, allocated_at: null, remark: '' },
       // 新表默认值
       unified_accounts: { status: 'active', user_id: null, driver_id: null, last_login_at: null, last_login_role: null },
@@ -487,7 +526,10 @@ class PreparedStatement {
       card_allocations: { allocated_by: null, remark: '' },
       card_usages: { used_amount: 0, order_id: null, used_at: null },
       driver_levels: { coefficient: 1.0, min_orders: 0, min_rating: 4.0 },
-      dispatch_logs: { mode: 'auto', selected_driver_id: null, is_manual_override: 0, remark: '' }
+      dispatch_logs: { mode: 'auto', selected_driver_id: null, is_manual_override: 0, remark: '' },
+      point_accounts: { balance: 0, total_earned: 0, total_used: 0, sign_continuous_days: 0, sign_last_date: '' },
+      point_records: { change_type: 'admin_adjust', change_amount: 0, balance_after: 0, related_order_id: null, remark: '' },
+      sign_records: { sign_date: '', continuous_days: 0, base_points: 0, bonus_points: 0, total_points: 0 }
     };
     return defaults[table] || {};
   }
@@ -500,7 +542,11 @@ class PreparedStatement {
       used_count: 0, total_uses: 1, level_id: 1, accept_count_7d: 0, deposit_amount: 0,
       deposit_status: 'none', final_pay_amount: 0, card_discount_amount: 0, dispatch_mode: 'manual',
       score: 100, change_amount: 0, balance_after: 100, used: 0, is_manual_override: 0,
-      coefficient: 1.0, min_orders: 0, min_rating: 4.0, used_amount: 0, refund_amount: 0
+      coefficient: 1.0, min_orders: 0, min_rating: 4.0, used_amount: 0, refund_amount: 0,
+      balance: 0, total_earned: 0, total_used: 0, sign_continuous_days: 0,
+      base_points: 0, bonus_points: 0, total_points: 0, continuous_days: 0,
+      base_kwh: 0, extra_kwh_price: 0, charging_kwh: 0, kwh_fee: 0,
+      point_used: 0, point_discount_amount: 0
     };
     return defaults[col] !== undefined ? defaults[col] : null;
   }

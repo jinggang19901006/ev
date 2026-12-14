@@ -93,7 +93,9 @@ module.exports = function(jwt, JWT_SECRET, authMiddleware) {
     const score = helpers.getCreditScore(req.user.id);
     const cardsCount = (db.data.service_cards || []).filter(c => Number(c.user_id) === Number(req.user.id) && ['unused', 'active'].includes(c.status)).length;
     const unpaid = (db.data.orders || []).filter(o => o.status === 'completed' && o.user_id === req.user.id && o.payment_status !== 'paid').length;
-    res.json({ code: 0, data: { ...user, credit_score: score, service_cards_count: cardsCount, unpaid_orders_count: unpaid } });
+    // 营销积分账户余额（与信用积分 credit_score 相互独立）
+    const pointsBalance = require('../utils/points').getPointsBalance(req.user.id);
+    res.json({ code: 0, data: { ...user, credit_score: score, service_cards_count: cardsCount, unpaid_orders_count: unpaid, points_balance: pointsBalance } });
   });
 
   // 获取用户订单列表

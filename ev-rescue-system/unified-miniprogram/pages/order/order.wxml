@@ -21,6 +21,24 @@
     <text>当前为夜间时段（22:00-06:00），执行夜间价格</text>
   </view>
 
+  <!-- 救援类型（来源：首页地图入口） -->
+  <view class="rescue-type-bar {{rescueType === 'highway' ? 'highway' : ''}}">
+    <text class="rescue-type-name">{{rescueTypeText}}</text>
+    <text class="rescue-type-desc">{{rescueType === 'highway' ? '高速公路路段 · 救援车按高速作业提前准备' : '城区/省道救援 · 平台在线派单'}}</text>
+  </view>
+
+  <!-- 指定司机：该单直接派给所选司机，不走平台派单 -->
+  <view class="designated-bar" wx:if="{{designatedDriverId}}">
+    <view class="designated-text">
+      <text class="designated-title">已指定司机：{{designatedDriverName || '所选司机'}}</text>
+      <text class="designated-desc">支付押金后该单直接派给他，不走平台派单</text>
+    </view>
+    <view class="designated-meta" wx:if="{{designatedDriverDistance}}">
+      <text class="designated-km">{{designatedDriverDistance}}km</text>
+      <text class="designated-eta" wx:if="{{designatedDriverEta}}">约{{designatedDriverEta}}分钟</text>
+    </view>
+  </view>
+
   <!-- 步骤1：选择车型 -->
   <view class="form-section">
     <view class="section-header">
@@ -152,16 +170,35 @@
 
       <view class="form-divider"></view>
 
+      <!-- 地图预览：选点后展示救援位置标注，点击进原生地图可导航 -->
+      <map
+        wx:if="{{pickupLat && pickupLng}}"
+        class="pickup-map"
+        latitude="{{pickupLat}}"
+        longitude="{{pickupLng}}"
+        scale="15"
+        markers="{{pickupMarkers}}"
+        show-location
+        enable-zoom
+        bindtap="openPickupMap"
+      ></map>
+
       <!-- 手动输入地址 -->
       <view class="form-row">
         <text class="form-label">详细地址</text>
         <input
           class="form-input"
-          placeholder="或手动输入地址"
+          placeholder="{{rescueType === 'highway' ? '高速名称 + 方向 + 公里桩号' : '或手动输入地址'}}"
           placeholder-class="placeholder"
           value="{{pickupAddress}}"
           bindinput="onAddressInput"
         />
+      </view>
+
+      <!-- 高速救援字段提示：让救援车提前知道用户所在高速路段并备好装备 -->
+      <view class="highway-hint" wx:if="{{rescueType === 'highway'}}">
+        <text class="highway-hint-title">高速救援填写提示</text>
+        <text class="highway-hint-text">请在地址中写明「高速名称 + 行驶方向 + 公里桩号」，例如：G5 京昆高速 绵阳方向 K123；并在位置补充说明里注明车辆能否移动、是否需要拖车。</text>
       </view>
 
       <view class="form-divider"></view>
@@ -218,8 +255,12 @@
     </view>
     <view class="estimate-body">
       <view class="estimate-row">
-        <text class="estimate-label">基础费用（{{estimate.baseDistance}}公里内）</text>
+        <text class="estimate-label">基础费用（{{estimate.baseDistance}}公里内，含{{estimate.baseKwh}}度补电）</text>
         <text class="estimate-value">{{estimate.basePrice}}元</text>
+      </view>
+      <view class="estimate-row" wx:if="{{estimate.extraKwhPrice > 0}}">
+        <text class="estimate-label">超电量费（超出{{estimate.baseKwh}}度按{{estimate.extraKwhPrice}}元/度）</text>
+        <text class="estimate-value estimate-muted">完单按实结算</text>
       </view>
       <view class="estimate-row" wx:if="{{estimate.distanceFee > 0}}">
         <text class="estimate-label">超出里程费（{{estimate.extraPerKm}}元/公里）</text>
@@ -239,6 +280,7 @@
       </view>
     </view>
     <view class="estimate-note">
+      <text>*基础补电量{{estimate.baseKwh}}度已含在基础费用内，实际补电超出部分按{{estimate.extraKwhPrice}}元/度结算</text>
       <text>*最终费用以实际服务为准，高速费/停车费据实收取</text>
     </view>
   </view>

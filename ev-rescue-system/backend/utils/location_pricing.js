@@ -246,7 +246,14 @@ async function calculateDistanceToOrder(order, driver) {
 }
 
 async function applyAssignedDriverPricing(order, driver) {
-  const route = await calculateDistanceToOrder(order, driver);
+  let route;
+  try {
+    route = await calculateDistanceToOrder(order, driver);
+  } catch (error) {
+    // 算路失败（配额用尽/网络异常）：不阻断指派，交由调度员复核重算，
+    // 避免用户已支付押金却因地图接口不可用而卡单
+    return { ok: false, pricingFailed: true, message: (error && error.message) || '驾车距离计算失败' };
+  }
   if (!route) {
     return { ok: false, message: '司机定位无效或已超过30分钟，请司机重新上报当前位置后再接单' };
   }

@@ -5,9 +5,20 @@ const ENV_ID = process.env.CLOUDBASE_ENV_ID || '';
 const STATE_COLLECTION = process.env.CLOUDBASE_STATE_COLLECTION || 'ev_rescue_state';
 const STATE_DOCUMENT = process.env.CLOUDBASE_STATE_DOCUMENT || 'primary';
 
+// 微信云托管对象存储（底层腾讯云 COS）
+// 凭证二选一：优先 CAM 静态密钥（COS_SECRET_ID/KEY）；未配置时回退容器内
+// 「开放接口服务」临时密钥（http://api.weixin.qq.com/_/cos/getauth，免静态密钥）
+const COS_BUCKET = process.env.COS_BUCKET || '';
+const COS_REGION = process.env.COS_REGION || 'ap-shanghai';
+const COS_SECRET_ID = process.env.COS_SECRET_ID || process.env.TENCENTCLOUD_SECRETID || '';
+const COS_SECRET_KEY = process.env.COS_SECRET_KEY || process.env.TENCENTCLOUD_SECRETKEY || '';
+const COS_TEMP_AUTH_URL = 'http://api.weixin.qq.com/_/cos/getauth';
+const COS_META_ENCODE_URL = 'http://api.weixin.qq.com/_/cos/metaid/encode';
+
 let app;
 let mysqlPool;
 let mysqlReady;
+let cosClient;
 
 function isEnabled() {
   return Boolean(ENV_ID || process.env.TCB_ENV);
@@ -20,8 +31,12 @@ function getApp() {
   if (!app) {
     const cloudbase = require('@cloudbase/node-sdk');
     const options = { env: ENV_ID || process.env.TCB_ENV };
-    if (process.env.EV_CLOUDBASE_APIKEY) {
-      options.accessKey = process.env.EV_CLOUDBASE_APIKEY;
+    // 云托管为 HTTP 触发型容器，平台不会注入 TENCENTCLOUD_SECRETID/SECRETKEY，
+    // 必须显式配置 CloudBase 服务端 API Key（官方环境变量名 CLOUDBASE_APIKEY，
+    // 兼容历史名 EV_CLOUDBASE_APIKEY）。优先级最高的鉴权方式。
+    const apiKey = process.env.CLOUDBASE_APIKEY || process.env.EV_CLOUDBASE_APIKEY;
+    if (apiKey) {
+      options.accessKey = apiKey;
     }
     app = cloudbase.init(options);
   }
@@ -137,6 +152,97 @@ async function saveState(payload) {
     });
 }
 
+// 容器内「开放接口服务」统一 JSON 调用（仅云托管容器内可达，自动免鉴权）
+async function callOpenApi(url, options) {
+  const resp = await fetch(url, options);
+  const text = await resp.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`云调用返回非 JSON（${url}）: ${text.slice(0, 200)}`);
+  }
+  return data;
+}
+
+// 换取对象的 x-cos-meta-fileid 元数据；缺少该元数据的文件小程序端无法访问。
+// 管理端上传 openid 传空字符串。
+async function getCosFileMeta(cloudPath) {
+  const data = await callOpenApi(COS_META_ENCODE_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      openid: '',
+      bucket: COS_BUCKET,
+      paths: [`/${cloudPath}`]
+    })
+  });
+  const metas = data && data.respdata && data.respdata.x_cos_meta_field_strs;
+  if (!data || data.errcode !== 0 || !Array.isArray(metas) || !metas[0]) {
+    throw new Error(`获取文件元数据失败: ${JSON.stringify(data).slice(0, 300)}`);
+  }
+  return metas[0];
+}
+
+// 「开放接口服务」临时密钥（无静态 CAM 密钥时的回退方案）
+async function getCosTempAuth() {
+  const info = await callOpenApi(COS_TEMP_AUTH_URL, { method: 'GET' });
+  if (!info || !info.TmpSecretId) {
+    throw new Error(`获取 COS 临时密钥失败: ${JSON.stringify(info).slice(0, 300)}`);
+  }
+  return {
+    TmpSecretId: info.TmpSecretId,
+    TmpSecretKey: info.TmpSecretKey,
+    SecurityToken: info.Token,
+    ExpiredTime: info.ExpiredTime
+  };
+}
+
+function getCosClient() {
+  if (cosClient) return cosClient;
+  const COS = require('cos-nodejs-sdk-v5');
+  if (COS_SECRET_ID && COS_SECRET_KEY) {
+    cosClient = new COS({ SecretId: COS_SECRET_ID, SecretKey: COS_SECRET_KEY });
+  } else {
+    // 每次请求前实时换取临时密钥，SDK 自动处理过期刷新
+    cosClient = new COS({
+      getAuthorization: function (options, callback) {
+        getCosTempAuth()
+          .then(callback)
+          .catch(error => {
+            console.error('[cos] 临时密钥获取失败:', error.message);
+            callback({});
+          });
+      }
+    });
+  }
+  return cosClient;
+}
+
+const COS_CONTENT_TYPES = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp'
+};
+
+async function uploadBufferToCos(buffer, cloudPath) {
+  // 元数据必须与真实对象 Key 对应，先取元数据再上传
+  const fileMeta = await getCosFileMeta(cloudPath);
+  const ext = path.extname(cloudPath).toLowerCase();
+  await getCosClient().putObject({
+    Bucket: COS_BUCKET,
+    Region: COS_REGION,
+    Key: cloudPath,
+    Body: buffer,
+    StorageClass: 'STANDARD',
+    ContentType: COS_CONTENT_TYPES[ext] || 'application/octet-stream',
+    Headers: { 'x-cos-meta-fileid': fileMeta }
+  });
+  // 与 wx.cloud.uploadFile 返回结构保持一致：cloud://<环境ID>.<存储桶名>/<对象Key>
+  return `cloud://${ENV_ID}.${COS_BUCKET}/${cloudPath}`;
+}
+
 async function uploadBuffer(buffer, originalName) {
   const ext = path.extname(originalName || '').toLowerCase();
   const cloudPath = [
@@ -145,6 +251,13 @@ async function uploadBuffer(buffer, originalName) {
     time.dateKey(),
     `${Date.now()}-${Math.random().toString(36).slice(2, 11)}${ext}`
   ].join('/');
+
+  if (COS_BUCKET) {
+    const fileID = await uploadBufferToCos(buffer, cloudPath);
+    return { fileID, cloudPath };
+  }
+
+  // 兜底：CloudBase node-sdk（需 CLOUDBASE_APIKEY，仅旧环境/本地兼容）
   const result = await getApp().uploadFile({
     cloudPath,
     fileContent: buffer

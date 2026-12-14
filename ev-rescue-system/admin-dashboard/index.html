@@ -92,6 +92,15 @@
         <span class="nav-icon">🗺️</span>
         <span>订单调度</span>
       </div>
+      <div class="nav-section-title">商城中心</div>
+      <div class="nav-item" data-view="mallProducts">
+        <span class="nav-icon">🛍️</span>
+        <span>商品管理</span>
+      </div>
+      <div class="nav-item" data-view="mallOrders">
+        <span class="nav-icon">📦</span>
+        <span>商城订单</span>
+      </div>
       <div class="nav-section-title">财务中心</div>
       <div class="nav-item" data-view="payments">
         <span class="nav-icon">🧾</span>
@@ -100,6 +109,10 @@
       <div class="nav-item" data-view="credit">
         <span class="nav-icon">🏅</span>
         <span>信用积分</span>
+      </div>
+      <div class="nav-item" data-view="points">
+        <span class="nav-icon">🎁</span>
+        <span>签到积分</span>
       </div>
       <div class="nav-item" data-view="config">
         <span class="nav-icon">⚙️</span>
@@ -435,6 +448,218 @@
       </div>
     </section>
 
+    <!-- ==================== 签到积分运营 ==================== -->
+    <section class="view" id="view-points">
+      <div class="page-header">
+        <div>
+          <h2>签到积分运营</h2>
+          <div class="subtitle">用户签到奖励、积分账户、抵扣流水与手动调整（司机端不参与）</div>
+        </div>
+        <button class="btn btn-outline" id="pointsRefreshBtn">刷新数据</button>
+      </div>
+
+      <!-- 运营总览 -->
+      <div class="stat-grid" id="pointsOverview">
+        <div class="loading-state"><div class="spinner"></div><p>正在加载积分总览...</p></div>
+      </div>
+
+      <!-- 规则与手动调整 -->
+      <div class="points-form-grid">
+        <div class="card">
+          <div class="card-header"><h3>连续签到里程碑规则</h3></div>
+          <div class="card-body">
+            <p class="form-tip">JSON 数组，每项 <code>day</code> 为连续签到天数（正整数），<code>bonus</code> 为当天额外赠送积分（非负数），<code>name</code> 为规则名称。每日基础积分请在「系统配置」中修改。</p>
+            <textarea class="form-control points-json-editor" id="pointsTierRules" rows="6" placeholder='[{"day":7,"bonus":30,"name":"连续签到7天"}]'></textarea>
+            <div class="form-actions">
+              <button class="btn btn-primary btn-sm" id="saveTierRulesBtn">保存签到规则</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>手动调整积分</h3></div>
+          <div class="card-body">
+            <div class="form-row">
+              <label>用户 ID</label>
+              <input type="number" min="1" class="form-control" id="adjustUserId" placeholder="必填，用户表数字 ID">
+            </div>
+            <div class="form-row">
+              <label>调整积分</label>
+              <input type="number" step="1" class="form-control" id="adjustAmount" placeholder="正数增加，负数扣减">
+            </div>
+            <div class="form-row">
+              <label>调整原因</label>
+              <input type="text" class="form-control" id="adjustRemark" maxlength="100" placeholder="必填，如：客诉补偿 / 异常扣回">
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-primary btn-sm" id="pointsAdjustBtn">提交调整</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 积分账户 -->
+      <div class="card">
+        <div class="card-header"><h3>积分账户</h3></div>
+        <div class="table-toolbar">
+          <div class="toolbar-left">
+            <div class="search-input">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="pointsAccountKeyword" placeholder="搜索用户ID/手机号/昵称">
+            </div>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table id="pointsAccountsTable">
+            <thead>
+              <tr>
+                <th>用户ID</th>
+                <th>昵称</th>
+                <th>手机号</th>
+                <th>积分余额</th>
+                <th>累计获得</th>
+                <th>累计消耗</th>
+                <th>连续签到</th>
+                <th>最近签到日</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="pointsAccountsBody"></tbody>
+          </table>
+        </div>
+        <div class="pagination" id="pointsAccountsPagination"></div>
+      </div>
+
+      <!-- 积分流水 -->
+      <div class="card">
+        <div class="card-header"><h3>积分变动流水</h3></div>
+        <div class="table-toolbar">
+          <div class="toolbar-left points-filters">
+            <select class="form-control points-filter-select" id="pointsTypeFilter">
+              <option value="all">全部类型</option>
+              <option value="sign">每日签到</option>
+              <option value="sign_bonus">连续签到奖励</option>
+              <option value="order_deduct">下单抵扣</option>
+              <option value="refund">退款返还</option>
+              <option value="admin_adjust">手动调整</option>
+            </select>
+            <input type="number" min="1" class="form-control points-filter-input" id="pointsUserIdFilter" placeholder="按用户ID筛选">
+            <button class="btn btn-primary btn-sm" id="pointsRecordQueryBtn">查询</button>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table id="pointsRecordsTable">
+            <thead>
+              <tr>
+                <th>流水ID</th>
+                <th>用户</th>
+                <th>类型</th>
+                <th>变动积分</th>
+                <th>变动后余额</th>
+                <th>关联订单号</th>
+                <th>备注</th>
+                <th>时间</th>
+              </tr>
+            </thead>
+            <tbody id="pointsRecordsBody"></tbody>
+          </table>
+        </div>
+        <div class="pagination" id="pointsRecordsPagination"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 商城：商品管理 ==================== -->
+    <section class="view" id="view-mallProducts">
+      <div class="page-header">
+        <div>
+          <h2>商品管理</h2>
+          <p>商品上下架、库存与详情编辑；关闭商城模块后前端自动隐藏入口，数据保留</p>
+        </div>
+        <div class="page-actions">
+          <label class="switch-line">
+            <span>商城模块</span>
+            <input type="checkbox" id="mallEnabledSwitch">
+            <span class="switch-slider"></span>
+            <span id="mallEnabledText" class="switch-state">关闭</span>
+          </label>
+          <button class="btn btn-primary" id="mallProductCreateBtn">＋ 新建商品</button>
+        </div>
+      </div>
+
+      <div class="filter-bar" id="mallProductFilter">
+        <input type="text" id="mallProductKeyword" placeholder="搜索商品名称" class="input">
+        <select id="mallProductStatus" class="input">
+          <option value="all">全部状态</option>
+          <option value="on">在售</option>
+          <option value="off">已下架</option>
+        </select>
+        <button class="btn btn-outline" id="mallProductSearchBtn">查询</button>
+      </div>
+
+      <div class="stat-grid" id="mallProductStats"></div>
+
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>商品</th>
+              <th>分类</th>
+              <th>售价</th>
+              <th>划线价</th>
+              <th>库存</th>
+              <th>销量</th>
+              <th>运费</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="mallProductsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ==================== 商城：订单与发货 ==================== -->
+    <section class="view" id="view-mallOrders">
+      <div class="page-header">
+        <div>
+          <h2>商城订单</h2>
+          <p>订单筛选、物流发货与履约跟踪</p>
+        </div>
+      </div>
+
+      <div class="filter-bar" id="mallOrderFilter">
+        <select id="mallOrderStatus" class="input">
+          <option value="all">全部状态</option>
+          <option value="pending_pay">待付款</option>
+          <option value="paid">待发货</option>
+          <option value="shipped">待收货</option>
+          <option value="completed">已完成</option>
+          <option value="cancelled">已取消</option>
+        </select>
+        <input type="text" id="mallOrderKeyword" placeholder="订单号/收货人/手机号" class="input">
+        <button class="btn btn-outline" id="mallOrderSearchBtn">查询</button>
+      </div>
+
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>订单号</th>
+              <th>商品</th>
+              <th>收货人</th>
+              <th>实付</th>
+              <th>状态</th>
+              <th>物流</th>
+              <th>下单时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="mallOrdersBody"></tbody>
+        </table>
+      </div>
+    </section>
+
   </main>
 </div>
 
@@ -496,6 +721,112 @@
     <div class="modal-footer">
       <button class="btn btn-outline" data-close="priceModal">取消</button>
       <button class="btn btn-primary" id="priceSubmitBtn">确认改价</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     模态框：商城商品编辑
+     ============================================================ -->
+<div class="modal-overlay" id="mallProductModal">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h3 id="mallProductModalTitle">新建商品</h3>
+      <button class="modal-close" data-close="mallProductModal">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="form-item">
+          <label>商品名称 <em>*</em></label>
+          <input type="text" id="mpName" class="input" maxlength="60" placeholder="如：车载应急充电线">
+        </div>
+        <div class="form-item">
+          <label>商品分类</label>
+          <input type="text" id="mpCategory" class="input" maxlength="20" placeholder="如：应急装备">
+        </div>
+        <div class="form-item">
+          <label>售价（元）<em>*</em></label>
+          <input type="number" id="mpPrice" class="input" step="0.01" min="0" placeholder="0.00">
+        </div>
+        <div class="form-item">
+          <label>划线价（元）</label>
+          <input type="number" id="mpOriginalPrice" class="input" step="0.01" min="0" placeholder="选填，展示删除线">
+        </div>
+        <div class="form-item">
+          <label>库存（件）</label>
+          <input type="number" id="mpStock" class="input" min="0" step="1" placeholder="0">
+        </div>
+        <div class="form-item">
+          <label>运费（元）</label>
+          <input type="number" id="mpFreight" class="input" step="0.01" min="0" value="0" placeholder="0=包邮">
+        </div>
+        <div class="form-item">
+          <label>排序权重</label>
+          <input type="number" id="mpSort" class="input" step="1" value="0" placeholder="数值越大越靠前">
+        </div>
+        <div class="form-item">
+          <label>上架状态</label>
+          <select id="mpStatus" class="input">
+            <option value="on">立即上架</option>
+            <option value="off">暂存下架</option>
+          </select>
+        </div>
+        <div class="form-item form-item-full">
+          <label>一句话简介</label>
+          <input type="text" id="mpDescription" class="input" maxlength="100" placeholder="列表页展示的短描述">
+        </div>
+        <div class="form-item form-item-full">
+          <label>商品图片（第一张为封面，支持多张）</label>
+          <div class="mp-uploader">
+            <div class="mp-img-item" id="mpImgTpl" style="display:none;">
+              <img class="mp-img" src="" alt="">
+              <button type="button" class="mp-img-del">×</button>
+            </div>
+            <button type="button" class="mp-img-add" id="mpImgAddBtn">＋<span>上传图片</span></button>
+            <input type="file" id="mpImgFile" accept="image/*" style="display:none;">
+          </div>
+        </div>
+        <div class="form-item form-item-full">
+          <label>商品详情（换行直接生效）</label>
+          <textarea id="mpDetail" class="input" rows="8" placeholder="参数、使用说明、售后政策等"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" data-close="mallProductModal">取消</button>
+      <button class="btn btn-primary" id="mallProductSubmitBtn">保存商品</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     模态框：商城订单发货
+     ============================================================ -->
+<div class="modal-overlay" id="mallShipModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>订单发货</h3>
+      <button class="modal-close" data-close="mallShipModal">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="form-item form-item-full">
+          <label>订单号</label>
+          <input type="text" id="msOrderNo" class="input" disabled>
+        </div>
+        <div class="form-item form-item-full">
+          <label>物流公司</label>
+          <input type="text" id="msCompany" class="input" placeholder="如：顺丰速运 / 京东物流">
+        </div>
+        <div class="form-item form-item-full">
+          <label>物流单号 <em>*</em></label>
+          <input type="text" id="msTrackingNo" class="input" placeholder="请输入快递单号">
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" data-close="mallShipModal">取消</button>
+      <button class="btn btn-primary" id="mallShipSubmitBtn">确认发货</button>
     </div>
   </div>
 </div>

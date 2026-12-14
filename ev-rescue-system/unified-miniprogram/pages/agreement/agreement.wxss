@@ -1,0 +1,70 @@
+/* pages/agreement/agreement.wxss — 协议页：深色玻璃风，与全局暗色主题一致 */
+.agreement-page {
+  min-height: 100vh;
+  padding: 24rpx 24rpx 60rpx;
+  box-sizing: border-box;
+  background:
+    radial-gradient(1200rpx 600rpx at 90% -10%, rgba(255, 138, 0, 0.12), transparent 60%),
+    radial-gradient(1000rpx 500rpx at -10% 10%, rgba(0, 212, 255, 0.10), transparent 55%),
+    #0a1628;
+}
+
+.doc-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1rpx solid rgba(255, 255, 255, 0.08);
+  border-radius: 24rpx;
+  padding: 36rpx 30rpx;
+  backdrop-filter: blur(12rpx);
+}
+
+.doc-title {
+  font-size: 40rpx;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: center;
+  letter-spacing: 2rpx;
+}
+
+.doc-meta {
+  margin-top: 14rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #7d8fa3;
+}
+
+.doc-intro {
+  margin-top: 28rpx;
+  padding: 22rpx 24rpx;
+  border-radius: 16rpx;
+  background: rgba(0, 212, 255, 0.07);
+  border-left: 6rpx solid #00d4ff;
+  font-size: 26rpx;
+  line-height: 1.75;
+  color: #c4d2e0;
+}
+
+.doc-section {
+  margin-top: 34rpx;
+}
+
+.doc-h {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #00d4ff;
+  margin-bottom: 14rpx;
+}
+
+.doc-p {
+  font-size: 26rpx;
+  line-height: 1.8;
+  color: #b8c6d6;
+  margin-bottom: 10rpx;
+  word-break: break-all;
+}
+
+.doc-footer {
+  margin-top: 44rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #5a6a7a;
+}

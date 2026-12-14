@@ -1,0 +1,30 @@
+<!-- pages/mall/mall-address-list/mall-address-list.wxml -->
+<view class="addr-page">
+  <view wx:if="{{list.length === 0}}" class="empty">
+    <view class="empty-icon">📭</view>
+    <view class="empty-text">还没有收货地址</view>
+    <button class="btn-primary" bindtap="goEdit">新增收货地址</button>
+  </view>
+
+  <view wx:else class="addr-list">
+    <view class="addr-item" wx:for="{{list}}" wx:key="id">
+      <view class="addr-main" data-id="{{item.id}}" bindtap="onPick">
+        <view class="line1">
+          <text class="name">{{item.name}}</text>
+          <text class="phone">{{item.phone}}</text>
+          <text wx:if="{{item.is_default}}" class="default-tag">默认</text>
+        </view>
+        <view class="line2">{{item.regionText}}{{item.detail}}</view>
+      </view>
+      <view class="addr-ops">
+        <view class="op" data-id="{{item.id}}" bindtap="onSetDefault">设为默认</view>
+        <view class="op" data-id="{{item.id}}" bindtap="onEdit">编辑</view>
+        <view class="op danger" data-id="{{item.id}}" bindtap="onDelete">删除</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="bottom-bar">
+    <button class="btn-add" bindtap="goEdit">＋ 新增收货地址</button>
+  </view>
+</view>

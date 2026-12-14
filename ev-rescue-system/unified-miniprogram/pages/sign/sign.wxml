@@ -1,0 +1,117 @@
+<!-- pages/sign/sign.wxml - 每日签到与积分中心 -->
+<view class="sign-page" wx:if="{{info}}">
+  <!-- 顶部积分概览 -->
+  <view class="hero-card">
+    <view class="hero-glow"></view>
+    <view class="hero-top">
+      <view class="hero-balance-box">
+        <text class="hero-label">我的积分（分）</text>
+        <view class="hero-balance-row">
+          <text class="hero-balance">{{info.balance}}</text>
+          <text class="hero-total">累计获得 {{info.totalEarned}}</text>
+        </view>
+      </view>
+      <view class="hero-streak">
+        <text class="streak-num">{{info.continuousDays}}</text>
+        <text class="streak-label">连续签到(天)</text>
+      </view>
+    </view>
+
+    <view class="hero-action">
+      <button
+        class="sign-btn {{info.todaySigned ? 'sign-btn-done' : ''}}"
+        loading="{{signing}}"
+        disabled="{{signing || info.todaySigned}}"
+        bindtap="onSign"
+      >{{info.todaySigned ? '今日已签到' : '立即签到'}}</button>
+      <view class="hero-preview" wx:if="{{!info.todaySigned}}">
+        <text class="preview-label">明日签到预计可得</text>
+        <text class="preview-value">{{info.preview.totalPoints}}积分</text>
+        <text class="preview-bonus" wx:if="{{info.preview.bonusPoints > 0}}">（含里程碑+{{info.preview.bonusPoints}}）</text>
+      </view>
+      <view class="hero-preview" wx:else>
+        <text class="preview-label">明天继续签到可保持连续记录</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 签到日历 -->
+  <view class="section-card">
+    <view class="card-head">
+      <text class="card-title">签到日历</text>
+      <text class="card-sub">每日签到得{{info.rules.basePoints}}积分，里程碑当天额外奖励</text>
+    </view>
+    <view class="sign-grid">
+      <view
+        class="grid-cell cell-{{item.state}} {{item.milestone ? 'cell-milestone' : ''}}"
+        wx:for="{{grid}}"
+        wx:key="day"
+      >
+        <text class="cell-day">{{item.day}}</text>
+        <text class="cell-mark" wx:if="{{item.state === 'done' || item.state === 'today-done'}}">✓</text>
+        <text class="cell-today-dot" wx:if="{{item.state === 'today'}}"></text>
+        <text class="cell-bonus" wx:if="{{item.milestone}}">{{item.bonusText}}</text>
+      </view>
+    </view>
+    <view class="grid-legend">
+      <view class="legend-item"><view class="legend-dot legend-done"></view><text>已签到</text></view>
+      <view class="legend-item"><view class="legend-dot legend-today"></view><text>今日待签</text></view>
+      <view class="legend-item"><view class="legend-dot legend-mile"></view><text>里程碑奖励</text></view>
+    </view>
+  </view>
+
+  <!-- 签到与抵扣规则 -->
+  <view class="section-card">
+    <view class="card-head">
+      <text class="card-title">活动规则</text>
+    </view>
+    <view class="rule-row">
+      <text class="rule-name">每日基础奖励</text>
+      <text class="rule-value">{{info.rules.basePoints}}积分/天</text>
+    </view>
+    <view class="rule-row" wx:for="{{info.rules.tiers}}" wx:key="day">
+      <text class="rule-name">{{item.name}}</text>
+      <text class="rule-value rule-highlight">当日额外+{{item.bonus}}积分</text>
+    </view>
+    <view class="rule-row">
+      <text class="rule-name">积分抵扣汇率</text>
+      <text class="rule-value">{{rateText}}</text>
+    </view>
+    <view class="rule-row">
+      <text class="rule-name">单笔抵扣上限</text>
+      <text class="rule-value">{{ratioText}}</text>
+    </view>
+    <view class="rule-tip">提示:中断签到后连续天数将重新从第1天开始计算。</view>
+  </view>
+
+  <!-- 积分明细 -->
+  <view class="section-card">
+    <view class="card-head">
+      <text class="card-title">积分明细</text>
+      <text class="card-sub">共{{recordTotal}}条</text>
+    </view>
+    <view wx:if="{{records.length === 0}}" class="empty-box">
+      <text>暂无积分记录，快去签到吧</text>
+    </view>
+    <view class="record-list" wx:else>
+      <view class="record-item" wx:for="{{records}}" wx:key="id">
+        <view class="record-main">
+          <text class="record-type">{{item.typeLabel}}</text>
+          <text class="record-time">{{item.timeText}}</text>
+          <text class="record-remark" wx:if="{{item.remark}}">{{item.remark}}</text>
+        </view>
+        <text class="record-amount {{item.amountClass}}">{{item.amountText}}</text>
+      </view>
+      <view class="load-more" wx:if="{{recordHasMore}}" bindtap="onLoadMoreRecords">加载更多</view>
+      <view class="load-more" wx:else>没有更多了</view>
+    </view>
+  </view>
+</view>
+
+<view class="sign-loading" wx:else>
+  <text wx:if="{{loading}}">加载中...</text>
+  <block wx:else>
+    <text class="sign-load-fail">签到信息加载失败，请检查网络后重试</text>
+    <button class="sign-retry-btn" bindtap="loadAll">重新加载</button>
+  </block>
+</view>
